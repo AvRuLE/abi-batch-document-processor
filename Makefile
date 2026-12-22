@@ -1,4 +1,4 @@
-.PHONY: api ui dev stop test-unit install-hooks
+.PHONY: api ui dev observability stop test-unit install-hooks
 
 api:
 	uv run --locked python scripts/dev.py api
@@ -9,8 +9,11 @@ ui:
 dev:
 	uv run --locked python scripts/dev.py dev
 
+observability:
+	docker compose --profile observability up -d --wait prometheus tempo grafana
+
 stop:
-	docker compose down
+	docker compose --profile observability down
 
 test-unit:
 	uv run --locked pytest tests/unit

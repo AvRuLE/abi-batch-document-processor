@@ -7,7 +7,8 @@ Run the commands from the repository root. The API uses Python 3.13, which uv ca
 | `make api` | Starts Compose PostgreSQL, waits for its health check, and runs FastAPI on `127.0.0.1:8000`. |
 | `make ui` | Starts Vite on `127.0.0.1:5173`. The UI can open without the API and reports request failures. |
 | `make dev` | Starts PostgreSQL, then runs FastAPI and Vite together. If a foreground server exits, the launcher stops its peer. |
-| `make stop` | Stops and removes the Compose containers and network. PostgreSQL data stays in the named volume. |
+| `make observability` | Starts the optional Grafana, Prometheus, and Tempo stack. See the [observability guide](observability.md). |
+| `make stop` | Removes Compose containers and the network. Named data volumes are preserved. |
 
 Ctrl+C stops the foreground processes. PostgreSQL runs in the background until you run `make stop`. Have ports 5432, 8000, and 5173 available for the combined stack.
 
@@ -23,7 +24,7 @@ For example, with `DATABASE_URL` already set in the deployment environment, run 
 
 ```sh
 APP_ENV=staging CORS_ORIGINS='["https://ui.example.com"]' \
-  uv run --locked uvicorn abi_batch_document_processor.main:app --host 127.0.0.1 --port 8000
+  uv run --locked uvicorn abi_batch_document_processor.main:app --host 127.0.0.1 --port 8000 --no-access-log
 VITE_API_BASE_URL=https://api.example.com npm --prefix ui run build -- --mode staging
 ```
 

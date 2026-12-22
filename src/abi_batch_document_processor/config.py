@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     postgres_password: SecretStr = Field(default=SecretStr("abi"), min_length=1)
     database_pool_size: int = Field(default=4, ge=1)
     database_pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
+    metrics_enabled: bool | None = None
+    otel_service_name: str = Field(default="abi-batch-document-processor", min_length=1)
+    otel_traces_sampler_arg: float = Field(default=1, ge=0, le=1, allow_inf_nan=False)
+    otel_exporter_otlp_traces_endpoint: AnyHttpUrl | None = None
     cors_origins: tuple[AnyHttpUrl, ...] = ()
 
     @field_validator("cors_origins")
@@ -51,6 +55,12 @@ class Settings(BaseSettings):
         if not self.database_url:
             raise ValueError("DATABASE_URL is required")
         return self
+
+    @property
+    def expose_metrics(self) -> bool:
+        if self.metrics_enabled is not None:
+            return self.metrics_enabled
+        return self.app_env in {"local", "test"}
 
     @property
     def database_conninfo(self) -> str:

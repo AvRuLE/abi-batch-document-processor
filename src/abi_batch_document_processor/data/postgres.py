@@ -4,6 +4,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.exc import ArgumentError, DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 
 class Postgres:
@@ -21,11 +22,17 @@ class Postgres:
 
         self.engine = create_async_engine(
             url,
+            poolclass=AsyncAdaptedQueuePool,
             pool_size=pool_size,
             max_overflow=0,
             pool_timeout=pool_timeout,
             pool_pre_ping=True,
         )
+
+    def pool_counts(self) -> tuple[int, int]:
+        pool = self.engine.pool
+        assert isinstance(pool, AsyncAdaptedQueuePool)
+        return pool.checkedin(), pool.checkedout()
 
     async def is_ready(self) -> bool:
         try:
