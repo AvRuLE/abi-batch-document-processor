@@ -1,4 +1,4 @@
-.PHONY: api ui dev stop
+.PHONY: api ui dev stop test-unit install-hooks
 
 api:
 	uv run --locked python scripts/dev.py api
@@ -11,3 +11,10 @@ dev:
 
 stop:
 	docker compose down
+
+test-unit:
+	uv run --locked pytest tests/unit
+	npm --prefix ui test
+
+install-hooks:
+	git config --local core.hooksPath .githooks

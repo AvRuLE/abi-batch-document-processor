@@ -2,6 +2,16 @@
 
 Run these commands from the repository root.
 
+## Unit test hooks
+
+Run `npm ci --prefix ui` and `make install-hooks` once per clone. The Git pre-commit hook blocks commits when `make test-unit` fails. That command runs Pytest unit tests and Vitest without Docker.
+
+In a trusted Codex project, use `/hooks` to review and trust the project’s `Stop` hook. It runs the same unit tests when Codex hands control back. A failure prompts one follow-up attempt. If the tests still fail, the hook reports the failure and allows handoff.
+
+## GitHub CI
+
+Changes to `main` require a pull request with a passing **Unit and end-to-end tests** check. CI runs both unit suites and the Playwright smoke test against FastAPI, PostgreSQL, and the React UI.
+
 ## Backend
 
 ```sh
