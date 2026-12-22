@@ -1,0 +1,37 @@
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "abi-batch-document-processor"
+version = "0.1.0"
+description = "Async API scaffold for batch document processing"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "psycopg[binary,pool]>=3.2",
+    "pydantic-settings>=2.7",
+    "uvicorn>=0.34",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.9",
+    "testcontainers[postgres]>=4.9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
