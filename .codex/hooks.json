@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/hooks/stop.py\"",
+            "statusMessage": "Running unit tests",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}
