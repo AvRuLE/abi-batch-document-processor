@@ -52,3 +52,42 @@ async def test_cors_preflight(monkeypatch, cors_origins, origin, expected_status
         assert response.headers["Access-Control-Allow-Origin"] == origin
     else:
         assert "Access-Control-Allow-Origin" not in response.headers
+
+
+async def test_cors_allows_request_telemetry_headers(monkeypatch):
+    origin = "https://ui.example.com"
+    monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
+    app = create_app(Settings(_env_file=None, app_env="local"))
+    path = "/api/v1/health/live"
+    parent = "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01"
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        preflight = await client.options(
+            path,
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "x-request-id,traceparent,tracestate",
+            },
+        )
+        response = await client.get(
+            path,
+            headers={
+                "Origin": origin,
+                "X-Request-ID": "browser-request",
+                "traceparent": parent,
+                "tracestate": "vendor=example",
+            },
+        )
+
+    assert preflight.status_code == 200
+    assert preflight.headers["Access-Control-Allow-Origin"] == origin
+    allowed = preflight.headers["Access-Control-Allow-Headers"].lower()
+    assert {"x-request-id", "traceparent", "tracestate"} <= {
+        header.strip() for header in allowed.split(",")
+    }
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == origin
+    assert response.headers["Access-Control-Expose-Headers"] == "X-Request-ID"
+    assert response.headers["X-Request-ID"] == "browser-request"

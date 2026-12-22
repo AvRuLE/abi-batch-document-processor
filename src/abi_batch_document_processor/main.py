@@ -1,40 +1,80 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST
+from starlette.types import ASGIApp
 
 from abi_batch_document_processor.api.health import router
 from abi_batch_document_processor.config import Settings
 from abi_batch_document_processor.data.postgres import Postgres
+from abi_batch_document_processor.middleware.request_telemetry import (
+    RequestTelemetryMiddleware,
+)
+from abi_batch_document_processor.observability import Observability
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
+    observability = Observability(config)
+    postgres: Postgres | None = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        postgres = Postgres(
+        nonlocal postgres
+        database = Postgres(
             config.database_conninfo,
             pool_size=config.database_pool_size,
             pool_timeout=config.database_pool_timeout,
         )
-        app.state.postgres = postgres
+        postgres = database
+        app.state.postgres = database
         try:
+            observability.start()
             yield
         finally:
-            await postgres.engine.dispose()
+            postgres = None
+            try:
+                await database.engine.dispose()
+            finally:
+                await asyncio.to_thread(observability.shutdown)
 
-    app = FastAPI(
+    class InstrumentedAPI(FastAPI):
+        def build_middleware_stack(self) -> ASGIApp:
+            # Wrap Starlette's error handler so its 500 response receives a request ID.
+            return RequestTelemetryMiddleware(
+                super().build_middleware_stack(), observability
+            )
+
+    app = InstrumentedAPI(
         title="ABI Batch Document Processor API",
         description="Inspect the API contract and try requests against this server.",
         lifespan=lifespan,
+        telemetry={
+            "auto_configure": False,
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+        },
     )
     if config.cors_origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=[str(origin).rstrip("/") for origin in config.cors_origins],
+            allow_headers=["X-Request-ID", "traceparent", "tracestate"],
+            expose_headers=["X-Request-ID"],
         )
+    if config.expose_metrics:
+
+        @app.get("/metrics", include_in_schema=False)
+        async def metrics() -> Response:
+            return Response(
+                observability.scrape(postgres), media_type=CONTENT_TYPE_LATEST
+            )
+
     app.include_router(router)
     return app
 

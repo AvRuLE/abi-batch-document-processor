@@ -16,9 +16,10 @@ API = (
     "uvicorn",
     "abi_batch_document_processor.main:app",
     "--host",
-    "127.0.0.1",
+    os.environ.get("UVICORN_HOST", "127.0.0.1"),
     "--port",
     "8000",
+    "--no-access-log",
 )
 UI = ("npm", "--prefix", "ui", "run", "dev")
 

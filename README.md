@@ -15,7 +15,8 @@ Open the [frontend](http://127.0.0.1:5173).
 
 - `make api` starts PostgreSQL and the API.
 - `make ui` starts the frontend independently.
-- `make stop` stops Compose services and preserves the PostgreSQL data volume.
+- `make observability` starts the optional [local observability stack](docs/observability.md).
+- `make stop` stops Compose services and preserves named data volumes.
 
 Local PostgreSQL requires a username and password. To customize them, copy `.env.example` to `.env` and see the [database configuration](docs/development.md#configuration).
 

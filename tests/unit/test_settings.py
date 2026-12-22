@@ -64,3 +64,32 @@ def test_cors_requires_an_exact_http_origin(monkeypatch, origin):
 
     with pytest.raises(ValidationError, match="cors_origins"):
         Settings()
+
+
+@pytest.mark.parametrize(
+    ("environment", "default"),
+    [("local", True), ("test", True), ("staging", False), ("production", False)],
+)
+def test_metrics_defaults_and_override(monkeypatch, environment, default):
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("APP_ENV", environment)
+    monkeypatch.delenv("METRICS_ENABLED", raising=False)
+
+    assert Settings().expose_metrics is default
+    monkeypatch.setenv("METRICS_ENABLED", str(not default))
+    assert Settings().expose_metrics is not default
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("OTEL_TRACES_SAMPLER_ARG", "1.1"),
+        ("OTEL_TRACES_SAMPLER_ARG", "-0.1"),
+        ("OTEL_TRACES_SAMPLER_ARG", "nan"),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "ftp://otel.example.com/v1/traces"),
+    ],
+)
+def test_invalid_otel_settings(monkeypatch, variable, value):
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(ValidationError, match=variable.lower()):
+        Settings()
