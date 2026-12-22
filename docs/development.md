@@ -13,7 +13,9 @@ Ctrl+C stops the foreground processes. PostgreSQL runs in the background until y
 
 ## Configuration
 
-The backend supports `APP_ENV=local`, `test`, `staging`, and `production`. In `local` mode, the default `DATABASE_URL` is `postgresql://abi:abi@127.0.0.1:5432/abi`, matching the loopback-only Compose database. In all other modes, set `DATABASE_URL` explicitly. See [the backend environment template](../.env.example). Keep deployment credentials in the deployment environment.
+The backend supports `APP_ENV=local`, `test`, `staging`, and `production`. For local Compose, copy [the environment template](../.env.example) to `.env` and set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. Compose initializes PostgreSQL with those credentials. FastAPI uses them for its loopback connection, and the Compose health check runs an authenticated query over TCP using SCRAM-SHA-256. The defaults use `abi` for all three values.
+
+PostgreSQL applies the initialization values when creating a fresh data volume. For an existing volume, keep its credentials in `.env` and change the role in PostgreSQL when rotating the password. Set `DATABASE_URL` explicitly for test, staging, production, or an external local database. Keep deployment credentials in the deployment environment.
 
 Vite forwards local browser requests for `/api` to `http://127.0.0.1:8000`. Set `API_PROXY_TARGET` in the UI development environment to override the local proxy target. Configure the public `VITE_API_BASE_URL` at build time for staging or production when the API is served at a separate origin. Keep secrets out of `VITE_*` values because the browser bundle can expose them.
 
@@ -32,3 +34,17 @@ Set `CORS_ORIGINS` to a JSON list of exact frontend HTTP(S) origins when serving
 The API exposes `GET /api/v1/health/live` for process liveness and `GET /api/v1/health/ready` for PostgreSQL readiness. The readiness endpoint returns HTTP 503 when its database check fails.
 
 Backend code lives in `src/abi_batch_document_processor/`, with package boundaries for the API, services, data, and middleware. The React application and npm lockfile live under `ui/`. This scaffold covers health checks and local startup.
+
+## Database access
+
+The backend uses async SQLAlchemy Core with Psycopg 3. Existing `postgresql://` URLs work, and `postgresql+psycopg://` selects the same driver explicitly. Each server process owns one pool with a hard limit of `DATABASE_POOL_SIZE` connections (default 4). When the pool fills, application checkouts wait up to `DATABASE_POOL_TIMEOUT` seconds (default 5). Budget connections across all server processes and replicas. The health probe has its own one-second deadline.
+
+For writes, put the transaction in the service and pass the same connection to each repository call:
+
+```python
+async with postgres.engine.begin() as connection:
+    await insert_batch(connection, batch)
+    await insert_documents(connection, documents)
+```
+
+The block commits on success and rolls back if an exception escapes. Keep file or network work outside the transaction.

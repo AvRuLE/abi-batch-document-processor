@@ -17,12 +17,27 @@ def get_postgres(request: Request) -> Postgres:
     return postgres
 
 
-@router.get("/live")
+@router.get(
+    "/live",
+    summary="Check API liveness",
+    response_description="The API process is responding.",
+)
 async def live() -> HealthStatus:
+    """Check that the API is responding independently of PostgreSQL."""
     return HealthStatus(status="ok")
 
 
-@router.get("/ready", responses={503: {"model": HealthStatus}})
+@router.get(
+    "/ready",
+    summary="Check database readiness",
+    response_description="PostgreSQL accepted a test query.",
+    responses={
+        503: {
+            "model": HealthStatus,
+            "description": "PostgreSQL is unavailable or the check timed out.",
+        },
+    },
+)
 async def ready(
     response: Response, postgres: Annotated[Postgres, Depends(get_postgres)]
 ) -> HealthStatus:

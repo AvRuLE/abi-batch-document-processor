@@ -14,12 +14,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        postgres = Postgres(config.database_conninfo)
-        async with postgres.pool:
-            app.state.postgres = postgres
+        postgres = Postgres(
+            config.database_conninfo,
+            pool_size=config.database_pool_size,
+            pool_timeout=config.database_pool_timeout,
+        )
+        app.state.postgres = postgres
+        try:
             yield
+        finally:
+            await postgres.engine.dispose()
 
-    app = FastAPI(title="ABI Batch Document Processor", lifespan=lifespan)
+    app = FastAPI(
+        title="ABI Batch Document Processor API",
+        description="Inspect the API contract and try requests against this server.",
+        lifespan=lifespan,
+    )
     if config.cors_origins:
         app.add_middleware(
             CORSMiddleware,

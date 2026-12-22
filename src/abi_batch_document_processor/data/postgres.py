@@ -1,20 +1,37 @@
 import asyncio
 
-from psycopg import AsyncConnection, Error
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from sqlalchemy import make_url, text
+from sqlalchemy.exc import ArgumentError, DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.ext.asyncio import create_async_engine
 
 
 class Postgres:
-    def __init__(self, conninfo: str) -> None:
-        self.pool = AsyncConnectionPool[AsyncConnection](
-            conninfo, min_size=1, max_size=4, open=False, name="postgres"
+    def __init__(
+        self, database_url: str, *, pool_size: int, pool_timeout: float
+    ) -> None:
+        try:
+            url = make_url(database_url)
+        except ArgumentError:
+            raise ValueError("DATABASE_URL must be a PostgreSQL URL") from None
+        if url.drivername in {"postgres", "postgresql"}:
+            url = url.set(drivername="postgresql+psycopg")
+        if url.drivername != "postgresql+psycopg":
+            raise ValueError("DATABASE_URL must be a PostgreSQL URL for Psycopg 3")
+
+        self.engine = create_async_engine(
+            url,
+            pool_size=pool_size,
+            max_overflow=0,
+            pool_timeout=pool_timeout,
+            pool_pre_ping=True,
         )
 
     async def is_ready(self) -> bool:
         try:
             async with asyncio.timeout(1):
-                async with self.pool.connection() as connection:
-                    await connection.execute("SELECT 1")
-        except (Error, PoolTimeout, TimeoutError):
+                async with self.engine.connect() as connection:
+                    await connection.execute(text("SELECT 1"))
+        except (DBAPIError, PoolTimeout, TimeoutError):
             return False
         return True

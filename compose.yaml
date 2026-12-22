@@ -2,15 +2,22 @@ services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: abi
-      POSTGRES_USER: abi
-      POSTGRES_PASSWORD: abi
+      POSTGRES_DB: ${POSTGRES_DB-abi}
+      POSTGRES_USER: ${POSTGRES_USER-abi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD-abi}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "abi", "-d", "abi"]
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" PGREQUIREAUTH=scram-sha-256
+          psql --no-password --host=db --username="$$POSTGRES_USER"
+          --dbname="$$POSTGRES_DB" --command='SELECT 1' > /dev/null
       interval: 2s
       timeout: 3s
       retries: 20

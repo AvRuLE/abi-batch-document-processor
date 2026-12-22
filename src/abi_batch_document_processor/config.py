@@ -1,10 +1,10 @@
 from typing import Literal, Self
 
-from pydantic import AnyHttpUrl, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 AppEnvironment = Literal["local", "test", "staging", "production"]
-LOCAL_DATABASE_URL = "postgresql://abi:abi@127.0.0.1:5432/abi"
 
 
 class Settings(BaseSettings):
@@ -12,6 +12,11 @@ class Settings(BaseSettings):
 
     app_env: AppEnvironment = "local"
     database_url: SecretStr | None = None
+    postgres_db: str = Field(default="abi", min_length=1)
+    postgres_user: str = Field(default="abi", min_length=1)
+    postgres_password: SecretStr = Field(default=SecretStr("abi"), min_length=1)
+    database_pool_size: int = Field(default=4, ge=1)
+    database_pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
     cors_origins: tuple[AnyHttpUrl, ...] = ()
 
     @field_validator("cors_origins")
@@ -34,7 +39,15 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def require_database_url(self) -> Self:
         if self.database_url is None and self.app_env == "local":
-            self.database_url = SecretStr(LOCAL_DATABASE_URL)
+            url = URL.create(
+                "postgresql",
+                username=self.postgres_user,
+                password=self.postgres_password.get_secret_value(),
+                host="127.0.0.1",
+                port=5432,
+                database=self.postgres_db,
+            )
+            self.database_url = SecretStr(url.render_as_string(hide_password=False))
         if not self.database_url:
             raise ValueError("DATABASE_URL is required")
         return self
