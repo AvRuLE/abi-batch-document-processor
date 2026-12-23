@@ -15,6 +15,7 @@ from abi_batch_document_processor.api.health import router as health_router
 from abi_batch_document_processor.api.routes.batches import router as batches_router
 from abi_batch_document_processor.config import Settings
 from abi_batch_document_processor.data.postgres import Postgres
+from abi_batch_document_processor.middleware.https import RequireHTTPSMiddleware
 from abi_batch_document_processor.middleware.request_size import (
     BatchRequestSizeMiddleware,
 )
@@ -71,10 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.add_middleware(BatchRequestSizeMiddleware)
     app.add_middleware(BusinessResponseMiddleware)
-    if config.cors_origins:
+    cors_origins = config.cors_allow_origins
+    if cors_origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=[str(origin).rstrip("/") for origin in config.cors_origins],
+            allow_origins=cors_origins,
             allow_methods=["GET", "POST"],
             allow_headers=[
                 "Idempotency-Key",
@@ -84,6 +86,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
             expose_headers=["X-Request-ID"],
         )
+    if config.requires_https:
+        app.add_middleware(RequireHTTPSMiddleware)
     if config.expose_metrics:
 
         @app.get("/metrics", include_in_schema=False)

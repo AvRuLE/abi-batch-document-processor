@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -7,7 +8,20 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from abi_batch_document_processor.data.schema import batches, claims
-from abi_batch_document_processor.domain import ClaimInput
+from abi_batch_document_processor.domain import ClaimIdentity, ClaimInput
+
+
+@dataclass(frozen=True)
+class InsertedBatch:
+    batch_id: UUID
+    submitted_at: datetime
+
+
+@dataclass(frozen=True)
+class ExistingBatch:
+    batch_id: UUID
+    submitted_at: datetime
+    request_fingerprint: bytes
 
 
 async def configure_ingestion_transaction(connection: AsyncConnection) -> None:
@@ -17,7 +31,7 @@ async def configure_ingestion_transaction(connection: AsyncConnection) -> None:
 
 async def insert_batch(
     connection: AsyncConnection, idempotency_key: UUID, fingerprint: bytes
-) -> tuple[UUID, datetime] | None:
+) -> InsertedBatch | None:
     statement = (
         insert(batches)
         .values(idempotency_key=idempotency_key, request_fingerprint=fingerprint)
@@ -27,22 +41,26 @@ async def insert_batch(
     row = (await connection.execute(statement)).one_or_none()
     if row is None:
         return None
-    return row.id, row.created_at
+    return InsertedBatch(batch_id=row.id, submitted_at=row.created_at)
 
 
 async def get_batch_by_key(
     connection: AsyncConnection, idempotency_key: UUID
-) -> tuple[UUID, datetime, bytes]:
+) -> ExistingBatch:
     statement = select(
         batches.c.id, batches.c.created_at, batches.c.request_fingerprint
     ).where(batches.c.idempotency_key == idempotency_key)
     row = (await connection.execute(statement)).one()
-    return row.id, row.created_at, row.request_fingerprint
+    return ExistingBatch(
+        batch_id=row.id,
+        submitted_at=row.created_at,
+        request_fingerprint=row.request_fingerprint,
+    )
 
 
 async def insert_claims(
     connection: AsyncConnection, batch_id: UUID, ordered_claims: Sequence[ClaimInput]
-) -> set[tuple[str, str]]:
+) -> set[ClaimIdentity]:
     statement = (
         insert(claims)
         .values(
@@ -68,6 +86,8 @@ async def insert_claims(
         .returning(claims.c.provider_code, claims.c.external_claim_id)
     )
     return {
-        (row.provider_code, row.external_claim_id)
+        ClaimIdentity(
+            provider_code=row.provider_code, external_claim_id=row.external_claim_id
+        )
         for row in await connection.execute(statement)
     }

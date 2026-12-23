@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from abi_batch_document_processor.services.exceptions import BatchValidationError, Issue
 from abi_batch_document_processor.services.models.ingestion import BatchInput
 
+# Allow for small clock differences between claim providers and the API.
 _FUTURE_TOLERANCE = timedelta(minutes=5)
 
 
