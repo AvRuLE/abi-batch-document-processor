@@ -1,0 +1,291 @@
+.submission-workspace {
+  color: var(--ink);
+  display: grid;
+  gap: 1.15rem;
+}
+
+.submission-workspace h2,
+.submission-workspace h3,
+.submission-workspace p {
+  margin: 0;
+}
+
+.submission-heading {
+  display: grid;
+  gap: .3rem;
+}
+
+.submission-heading h2 {
+  font-size: 1.35rem;
+  letter-spacing: -.02em;
+}
+
+.submission-heading p,
+.submission-receipt p,
+.submission-field small,
+.submission-preview-number {
+  color: var(--muted);
+}
+
+.submission-modes,
+.submission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  align-items: center;
+}
+
+.submission-workspace button {
+  min-width: 0;
+}
+
+.submission-workspace .submission-secondary {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.submission-workspace .submission-secondary:hover:not(:disabled),
+.submission-workspace .submission-secondary[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.submission-workspace .submission-secondary:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: .65;
+}
+
+.submission-workspace .submission-danger {
+  color: white;
+  background: var(--danger);
+}
+
+.submission-workspace .submission-danger:hover {
+  background: color-mix(in srgb, var(--danger) 90%, black);
+}
+
+.submission-workspace form,
+.submission-rows,
+.submission-import,
+.submission-receipt {
+  display: grid;
+  gap: .9rem;
+}
+
+.submission-rows > button {
+  justify-self: start;
+}
+
+.submission-claim,
+.submission-import,
+.submission-receipt {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: clamp(.85rem, 3vw, 1.4rem);
+}
+
+.submission-claim legend {
+  color: var(--ink);
+  font-weight: 650;
+  padding-inline: .35rem;
+}
+
+.submission-claim.submission-invalid,
+.submission-preview .submission-invalid {
+  border-color: var(--danger);
+}
+
+.submission-grid,
+.submission-preview dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .9rem 1rem;
+}
+
+.submission-wide {
+  grid-column: 1 / -1;
+}
+
+.submission-field {
+  display: grid;
+  align-content: start;
+  gap: .3rem;
+  min-width: 0;
+  color: var(--ink);
+  font-size: .9rem;
+  font-weight: 600;
+}
+
+.submission-field small {
+  font-weight: 400;
+}
+
+.submission-field input,
+.submission-field select,
+.submission-field textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: .5rem .65rem;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-weight: 400;
+}
+
+.submission-field input:focus-visible,
+.submission-field select:focus-visible,
+.submission-field textarea:focus-visible,
+.submission-preview summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.submission-field textarea {
+  resize: vertical;
+}
+
+.submission-field .submission-json {
+  font-family: ui-monospace, monospace;
+  line-height: 1.6;
+}
+
+.submission-provider {
+  position: relative;
+}
+
+.submission-provider-menu {
+  z-index: 2;
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + .35rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  box-shadow: 0 .4rem 1rem rgb(15 23 42 / 14%);
+  padding: .25rem;
+}
+
+.submission-provider-menu ul,
+.submission-preview {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.submission-provider-menu li,
+.submission-provider-menu p {
+  padding: .4rem .55rem;
+  border-radius: .3rem;
+}
+
+.submission-provider-menu li {
+  cursor: pointer;
+}
+
+.submission-provider-menu li:hover,
+.submission-provider-menu li[aria-selected="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.submission-remove {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: .65rem;
+}
+
+.submission-remove button,
+.submission-workspace .submission-view-existing {
+  padding: .3rem .6rem;
+  min-height: 2rem;
+  font-size: .85rem;
+}
+
+.submission-feedback {
+  padding: .85rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.submission-feedback p {
+  color: inherit;
+}
+
+.submission-feedback ul {
+  margin-block: .4rem;
+  padding-inline-start: 1.3rem;
+}
+
+.submission-feedback li + li,
+.submission-feedback .submission-actions {
+  margin-top: .45rem;
+}
+
+.submission-workspace .submission-view-existing {
+  margin-inline-start: .55rem;
+}
+
+.submission-preview {
+  display: grid;
+  gap: .5rem;
+}
+
+.submission-preview > li {
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.submission-preview summary {
+  padding: .65rem .85rem;
+  cursor: pointer;
+}
+
+.submission-preview summary > * {
+  margin-inline-end: .85rem;
+}
+
+.submission-preview dl {
+  margin: 0;
+  padding: .75rem .85rem .85rem;
+  border-top: 1px solid var(--line);
+}
+
+.submission-preview dt {
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.submission-preview dd {
+  margin: .15rem 0 0;
+}
+
+.submission-document-preview {
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: color-mix(in srgb, var(--line) 22%, var(--surface));
+  border-radius: .4rem;
+  padding: .65rem;
+}
+
+@media (max-width: 36rem) {
+  .submission-grid,
+  .submission-preview dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

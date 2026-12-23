@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("the local stack reports API and PostgreSQL health", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("tab", { name: "System status" }).click();
   await expect(page.getByRole("heading", { name: "System status" })).toBeVisible();
   for (const name of ["API", "Database"]) {
     await expect(page.getByRole("article", { name }).getByText("Operational")).toBeVisible();
