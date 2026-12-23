@@ -17,6 +17,21 @@ from prometheus_client import (
 from abi_batch_document_processor.config import Settings
 from abi_batch_document_processor.data.postgres import Postgres
 
+_BATCH_OUTCOMES = (
+    "created",
+    "replayed",
+    "malformed_json",
+    "payload_too_large",
+    "unsupported_media_type",
+    "validation_error",
+    "duplicate_claims",
+    "idempotency_key_conflict",
+    "database_unavailable",
+    "internal_error",
+    "cancelled",
+    "unclassified",
+)
+
 
 class Observability:
     def __init__(self, settings: Settings) -> None:
@@ -44,6 +59,27 @@ class Observability:
             "HTTP requests in progress",
             registry=self.registry,
         )
+        batch_submissions = Counter(
+            "batch_submissions",
+            "Batch submissions by outcome",
+            ("outcome",),
+            registry=self.registry,
+        )
+        self.batch_submissions = {
+            outcome: batch_submissions.labels(outcome=outcome)
+            for outcome in _BATCH_OUTCOMES
+        }
+        self.claims_ingested = Counter(
+            "claims_ingested",
+            "Claims committed by new batch submissions",
+            registry=self.registry,
+        )
+        self.batch_claim_count = Histogram(
+            "batch_claim_count",
+            "Claims per batch submission with a known count",
+            buckets=(1, 5, 10, 25, 50, 75, 100),
+            registry=self.registry,
+        )
         pool_connections = Gauge(
             "abi_db_pool_connections",
             "Current PostgreSQL pool connections",
@@ -55,6 +91,15 @@ class Observability:
         Gauge(
             "abi_db_pool_capacity", "PostgreSQL pool capacity", registry=self.registry
         ).set(settings.database_pool_size)
+
+    def observe_batch(self, outcome: object, claim_count: object) -> None:
+        if not isinstance(outcome, str) or outcome not in self.batch_submissions:
+            outcome = "unclassified"
+        self.batch_submissions[outcome].inc()
+        if type(claim_count) is int:
+            self.batch_claim_count.observe(claim_count)
+            if outcome == "created":
+                self.claims_ingested.inc(claim_count)
 
     def _new_provider(self) -> TracerProvider:
         return TracerProvider(

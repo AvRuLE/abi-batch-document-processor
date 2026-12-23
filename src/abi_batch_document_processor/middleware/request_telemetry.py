@@ -13,6 +13,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from abi_batch_document_processor.middleware.request_policy import is_batch_submission
 from abi_batch_document_processor.observability import Observability
 
 logger = logging.getLogger("abi_batch_document_processor.access")
@@ -110,6 +111,19 @@ class RequestTelemetryMiddleware:
                 labels = (method, route_template, str(status_code))
                 self.observability.requests.labels(*labels).inc()
                 self.observability.duration.labels(*labels).observe(duration)
+                # The canonical submission will be counted if the client follows
+                # the router's trailing-slash redirect.
+                if is_batch_submission(scope) and status_code != 307:
+                    state = scope.get("state", {})
+                    fallback = (
+                        "cancelled"
+                        if error_type == "CancelledError"
+                        else "unclassified"
+                    )
+                    self.observability.observe_batch(
+                        state.get("batch_outcome", fallback),
+                        state.get("batch_claim_count"),
+                    )
                 context = span.get_span_context()
                 severity = (
                     logging.ERROR if status_code >= 500 or error_type else logging.INFO
