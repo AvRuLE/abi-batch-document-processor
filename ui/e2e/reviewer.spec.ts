@@ -36,10 +36,14 @@ async function openJsonImport(page: Page) {
   await page.getByRole("button", { name: "JSON import" }).click();
 }
 
-async function pastePreview(page: Page, body: string) {
-  await page.getByLabel("Batch JSON").fill(body);
+async function previewBatch(page: Page) {
   await page.getByRole("button", { name: "Preview batch" }).click();
   await expect(page.getByRole("heading", { name: "Review batch" })).toBeVisible();
+}
+
+async function pastePreview(page: Page, body: string) {
+  await page.getByLabel("Batch JSON").fill(body);
+  await previewBatch(page);
 }
 
 test("uploads, previews, and submits a JSON file for review", async ({ page }) => {
@@ -56,8 +60,7 @@ test("uploads, previews, and submits a JSON file for review", async ({ page }) =
   });
   await expect(page.getByRole("status")).toContainText("Loaded synthetic-claims.json.");
   await expect(page.getByLabel("Batch JSON")).toHaveValue(body);
-  await page.getByRole("button", { name: "Preview batch" }).click();
-  await expect(page.getByRole("heading", { name: "Review batch" })).toBeVisible();
+  await previewBatch(page);
   await expect(page.getByText(zurich.external_claim_id, { exact: true })).toBeVisible();
 
   const submitted = await submitPreview(page);
@@ -215,8 +218,7 @@ test("submits a manual claim and finds it with combined history filters", async 
   await form.getByLabel("Claimed amount in minor units").fill(String(input.claimed_amount_minor_units));
   await form.getByLabel("Received at").fill(input.received_at.slice(0, -1));
   await form.getByLabel("Document text").fill(input.document_text);
-  await page.getByRole("button", { name: "Preview batch" }).click();
-  await expect(page.getByRole("heading", { name: "Review batch" })).toBeVisible();
+  await previewBatch(page);
 
   const submitted = await submitPreview(page);
   expect(submitted.status()).toBe(201);
