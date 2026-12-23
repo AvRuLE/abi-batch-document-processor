@@ -1,5 +1,7 @@
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -44,9 +46,15 @@ VALID_BODY = {
 }
 
 
+class ApiFixture(NamedTuple):
+    client: AsyncClient
+    ingest: AsyncMock
+    postgres: object
+
+
 @pytest.fixture
-async def api(monkeypatch):
-    monkeypatch.setenv("CORS_ORIGINS", f'["{ORIGIN}"]')
+async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ApiFixture]:
+    monkeypatch.setenv("APP_ENV", "local")
     app = create_app()
     postgres = object()
     app.dependency_overrides[get_postgres] = lambda: postgres
@@ -55,11 +63,13 @@ async def api(monkeypatch):
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        yield client, ingest, postgres
+        yield ApiFixture(client, ingest, postgres)
 
 
 @pytest.mark.parametrize(("replayed", "status"), [(False, 201), (True, 200)])
-async def test_batch_receipt_and_normalized_input(api, replayed, status):
+async def test_batch_receipt_and_normalized_input(
+    api: ApiFixture, replayed: bool, status: int
+) -> None:
     client, ingest, postgres = api
     ingest.return_value = BatchReceipt(BATCH_ID, 1, SUBMITTED_AT, replayed)
     response = await client.post(PATH, json=VALID_BODY, headers=HEADERS)
@@ -72,9 +82,10 @@ async def test_batch_receipt_and_normalized_input(api, replayed, status):
         "replayed": replayed,
     }
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
     assert response.headers["X-Request-ID"]
     ingest.assert_awaited_once()
+    assert ingest.await_args is not None
     actual_postgres, body, key = ingest.await_args.args
     assert actual_postgres is postgres
     assert key == KEY
@@ -117,8 +128,13 @@ async def test_batch_receipt_and_normalized_input(api, replayed, status):
     ],
 )
 async def test_error_mapping_and_redaction(
-    api, caplog, exception, status, code, has_issue
-):
+    api: ApiFixture,
+    caplog: pytest.LogCaptureFixture,
+    exception: Exception,
+    status: int,
+    code: str,
+    has_issue: bool,
+) -> None:
     client, ingest, _ = api
     ingest.side_effect = exception
     with caplog.at_level(logging.ERROR):
@@ -130,7 +146,7 @@ async def test_error_mapping_and_redaction(
     if has_issue:
         assert response.json()["errors"][0]["claim_index"] == 0
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
     assert response.headers["X-Request-ID"]
     for secret in ("sensitive", str(KEY), "private document", "Private Name"):
         assert secret not in response.text
@@ -138,7 +154,7 @@ async def test_error_mapping_and_redaction(
 
 
 @pytest.mark.parametrize("body", [b"", b'{"claims": ["private document"', b"\xff"])
-async def test_malformed_json_is_400(api, body):
+async def test_malformed_json_is_400(api: ApiFixture, body: bytes) -> None:
     client, ingest, _ = api
     response = await client.post(
         PATH, content=body, headers={**HEADERS, "Content-Type": "application/json"}
@@ -150,7 +166,7 @@ async def test_malformed_json_is_400(api, body):
     ingest.assert_not_awaited()
 
 
-async def test_non_json_content_type_is_415(api):
+async def test_non_json_content_type_is_415(api: ApiFixture) -> None:
     client, ingest, _ = api
     response = await client.post(
         PATH,
@@ -160,12 +176,14 @@ async def test_non_json_content_type_is_415(api):
     assert response.status_code == 415
     assert response.json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
     ingest.assert_not_awaited()
 
 
 @pytest.mark.parametrize("key", [None, "sensitive-invalid-key"])
-async def test_idempotency_key_is_required_and_redacted(api, key):
+async def test_idempotency_key_is_required_and_redacted(
+    api: ApiFixture, key: str | None
+) -> None:
     client, ingest, _ = api
     headers = {"Idempotency-Key": key} if key else {}
     response = await client.post(PATH, json=VALID_BODY, headers=headers)
@@ -176,7 +194,9 @@ async def test_idempotency_key_is_required_and_redacted(api, key):
     ingest.assert_not_awaited()
 
 
-async def test_schema_errors_report_safe_fields_and_claim_indices(api):
+async def test_schema_errors_report_safe_fields_and_claim_indices(
+    api: ApiFixture,
+) -> None:
     client, ingest, _ = api
     claim = {
         **VALID_BODY["claims"][0],
@@ -200,7 +220,7 @@ async def test_schema_errors_report_safe_fields_and_claim_indices(api):
     ingest.assert_not_awaited()
 
 
-async def test_schema_errors_identify_server_managed_fields(api):
+async def test_schema_errors_identify_server_managed_fields(api: ApiFixture) -> None:
     client, ingest, _ = api
     response = await client.post(
         PATH,
@@ -228,10 +248,12 @@ async def test_schema_errors_identify_server_managed_fields(api):
     ingest.assert_not_awaited()
 
 
-async def test_large_content_length_is_rejected_without_reading_the_body(api):
+async def test_large_content_length_is_rejected_without_reading_the_body(
+    api: ApiFixture,
+) -> None:
     client, ingest, _ = api
 
-    async def stream():
+    async def stream() -> AsyncIterator[bytes]:
         pytest.fail("The server read the body despite the over-limit Content-Length.")
         yield b""
 
@@ -254,10 +276,12 @@ async def test_large_content_length_is_rejected_without_reading_the_body(api):
 
 @pytest.mark.parametrize("extra_bytes", [0, 1])
 @pytest.mark.parametrize("content_length", [None, "1"])
-async def test_limit_counts_streamed_bytes(api, extra_bytes, content_length):
+async def test_limit_counts_streamed_bytes(
+    api: ApiFixture, extra_bytes: int, content_length: str | None
+) -> None:
     client, ingest, _ = api
 
-    async def stream():
+    async def stream() -> AsyncIterator[bytes]:
         yield b'{"claims":[]}'
         yield b" " * (MAX_BATCH_BODY_BYTES - len(b'{"claims":[]}'))
         if extra_bytes:
@@ -279,9 +303,8 @@ async def test_limit_counts_streamed_bytes(api, extra_bytes, content_length):
     ingest.assert_not_awaited()
 
 
-async def test_cors_preflight_and_openapi_contract(api):
-    client, _, _ = api
-    response = await client.options(
+async def test_batch_cors_preflight(api: ApiFixture) -> None:
+    response = await api.client.options(
         PATH,
         headers={
             "Origin": ORIGIN,
@@ -290,19 +313,40 @@ async def test_cors_preflight_and_openapi_contract(api):
         },
     )
     assert response.status_code == 200
-    assert response.headers["Access-Control-Allow-Origin"] == ORIGIN
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
 
-    schema = (await client.get("/openapi.json")).json()
-    operation = schema["paths"][PATH]["post"]
-    key = next(x for x in operation["parameters"] if x["name"] == "Idempotency-Key")
+
+@pytest.fixture
+async def batch_operation(api: ApiFixture) -> dict[str, Any]:
+    schema = (await api.client.get("/openapi.json")).json()
+    operation: dict[str, Any] = schema["paths"][PATH]["post"]
+    return operation
+
+
+def test_openapi_requires_idempotency_key(batch_operation: dict[str, Any]) -> None:
+    parameters = batch_operation["parameters"]
+    key = next(param for param in parameters if param["name"] == "Idempotency-Key")
     assert key["required"]
     assert key["schema"]["format"] == "uuid"
-    responses = operation["responses"]
-    assert {"200", "201", "400", "409", "413", "415", "422", "500", "503"} <= set(
-        responses
-    )
-    for status in ("200", "201", "422"):
-        model = "BatchReceiptResponse" if status != "422" else "ErrorResponse"
-        assert responses[status]["content"]["application/json"]["schema"]["$ref"] == (
-            f"#/components/schemas/{model}"
-        )
+
+
+@pytest.mark.parametrize(
+    ("status", "model"),
+    [
+        ("200", "BatchReceiptResponse"),
+        ("201", "BatchReceiptResponse"),
+        ("400", "ErrorResponse"),
+        ("409", "ErrorResponse"),
+        ("413", "ErrorResponse"),
+        ("415", "ErrorResponse"),
+        ("422", "ErrorResponse"),
+        ("500", "ErrorResponse"),
+        ("503", "ErrorResponse"),
+    ],
+)
+def test_openapi_batch_response(
+    batch_operation: dict[str, Any], status: str, model: str
+) -> None:
+    response = batch_operation["responses"][status]
+    schema = response["content"]["application/json"]["schema"]
+    assert schema["$ref"] == f"#/components/schemas/{model}"

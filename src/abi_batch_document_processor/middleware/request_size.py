@@ -3,8 +3,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from abi_batch_document_processor.api.dependencies import is_batch_submission
 from abi_batch_document_processor.api.models.errors import error_response
+from abi_batch_document_processor.middleware.request_policy import is_batch_submission
 
 MAX_BATCH_BODY_BYTES = 10 * 1024 * 1024
 
