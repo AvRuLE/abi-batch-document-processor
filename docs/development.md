@@ -35,6 +35,14 @@ VITE_API_BASE_URL=https://api.example.com npm --prefix ui run build -- --mode st
 
 For separate frontend and API origins, set `CORS_ORIGINS` to a JSON list of exact HTTPS frontend origins in staging and production. The `test` environment also accepts exact HTTP origins. An empty list disables cross-origin access in those environments. Local development allows all origins regardless of the list and uses synthetic data only. The local Vite proxy uses the browser's same origin. For production, use `APP_ENV=production` and Vite's default production build mode (`npm --prefix ui run build`).
 
+## Database migrations
+
+Start with a local database at the latest revision (`make migrate`). Edit [the SQLAlchemy schema](../src/abi_batch_document_processor/data/schema.py), then run `make migration message="Describe the schema change"`. Alembic compares the configured database with the edited metadata and writes a draft under `migrations/versions/`.
+
+Review both migration directions, especially renames, destructive operations, and any required data backfills. Keep revisions independent of live application models. Run `make migrate` followed by `make migration-check` to verify that Alembic detects no remaining differences. Commit the schema and revision together.
+
+The local launcher applies `alembic upgrade head` after the Compose database is healthy and stops if migration fails. For an external database, run `make migrate` with the matching environment before starting the API. Deployments should run one migration step before rolling out API workers. If a migration fails, resolve the error and rerun `make migrate` before startup.
+
 ## Scaffold layout
 
 The API exposes `GET /api/v1/health/live` for process liveness and `GET /api/v1/health/ready` for PostgreSQL readiness. The readiness endpoint returns HTTP 503 when its database check fails.

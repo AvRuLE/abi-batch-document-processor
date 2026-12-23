@@ -44,10 +44,10 @@ describe("claim inspector", () => {
   });
 });
 
-it("formats zero, two and three currency decimal places without rounding safe integers", () => {
-  expect(formatAmount(125, "JPY", "en-US")).toMatch(/^JPY\s125$/);
-  expect(formatAmount(Number.MAX_SAFE_INTEGER, "USD", "en-US"))
-    .toMatch(/^USD\s90,071,992,547,409\.91$/);
-  expect(formatAmount(Number.MAX_SAFE_INTEGER, "KWD", "en-US"))
-    .toMatch(/^KWD\s9,007,199,254,740\.991$/);
+it.each([
+  ["JPY", 125, /^JPY\s125$/],
+  ["USD", Number.MAX_SAFE_INTEGER, /^USD\s90,071,992,547,409\.91$/],
+  ["KWD", Number.MAX_SAFE_INTEGER, /^KWD\s9,007,199,254,740\.991$/],
+] as const)("formats %s without rounding minor units", (currency, amount, expected) => {
+  expect(formatAmount(amount, currency, "en-US")).toMatch(expected);
 });
