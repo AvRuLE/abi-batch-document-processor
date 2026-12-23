@@ -10,8 +10,56 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    name: Unit and end-to-end tests
+  unit:
+    name: Unit tests and static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dependencies
+        run: |
+          uv sync --locked
+          npm ci --prefix ui
+
+      - name: Check Python lint and types
+        run: |
+          uv run --locked ruff check .
+          uv run --locked mypy
+
+      - name: Run unit tests
+        run: make test-unit
+
+      - name: Check frontend types and build
+        run: |
+          npm --prefix ui run typecheck
+          npm --prefix ui run build
+
+  integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Run PostgreSQL integration tests
+        run: uv run --locked pytest tests/integration
+
+  e2e:
+    name: Chromium end-to-end tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -35,11 +83,8 @@ jobs:
         working-directory: ui
         run: npx --no-install playwright install --with-deps chromium
 
-      - name: Run unit tests
-        run: make test-unit
-
-      - name: Run Chromium smoke test
-        id: smoke
+      - name: Run Chromium end-to-end tests
+        id: browser
         shell: bash
         run: |
           stack_log="$RUNNER_TEMP/dev-stack.log"
@@ -80,5 +125,17 @@ jobs:
           npm --prefix ui run test:e2e
 
       - name: Stop Compose
-        if: always() && steps.smoke.conclusion != 'skipped'
+        if: always() && steps.browser.conclusion != 'skipped'
         run: docker compose down --volumes
+
+  tests:
+    name: Unit and end-to-end tests
+    needs: [unit, integration, e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all three suites to pass
+        run: |
+          [[ "${{ needs.unit.result }}" == success &&
+             "${{ needs.integration.result }}" == success &&
+             "${{ needs.e2e.result }}" == success ]]
