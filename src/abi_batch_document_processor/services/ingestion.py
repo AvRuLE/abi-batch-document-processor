@@ -2,6 +2,8 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from abi_batch_document_processor.data.batches import (
+    ExistingBatch,
+    InsertedBatch,
     configure_ingestion_transaction,
     get_batch_by_key,
     insert_batch,
@@ -33,17 +35,19 @@ async def ingest_batch(
         await configure_ingestion_transaction(connection)
         created = await insert_batch(connection, idempotency_key, fingerprint)
         replayed = created is None
+        stored_batch: ExistingBatch | InsertedBatch
         if created is None:
             # A new statement sees the committed row after a concurrent insert wins.
-            batch_id, submitted_at, existing_fingerprint = await get_batch_by_key(
-                connection, idempotency_key
-            )
-            if existing_fingerprint != fingerprint:
+            existing = await get_batch_by_key(connection, idempotency_key)
+            if existing.request_fingerprint != fingerprint:
                 raise IdempotencyConflictError()
+            stored_batch = existing
         else:
-            batch_id, submitted_at = created
-            inserted_keys = await insert_claims(connection, batch_id, ordered_claims)
-            if len(inserted_keys) != len(batch.claims):
+            stored_batch = created
+            inserted_identities = await insert_claims(
+                connection, created.batch_id, ordered_claims
+            )
+            if len(inserted_identities) != len(batch.claims):
                 raise DuplicateClaimsError(
                     [
                         Issue(
@@ -53,13 +57,13 @@ async def ingest_batch(
                             field="external_claim_id",
                         )
                         for index, claim in enumerate(batch.claims)
-                        if claim.key not in inserted_keys
+                        if claim.key not in inserted_identities
                     ]
                 )
 
     return BatchReceipt(
-        batch_id=batch_id,
+        batch_id=stored_batch.batch_id,
         claim_count=len(batch.claims),
-        submitted_at=submitted_at.astimezone(UTC),
+        submitted_at=stored_batch.submitted_at.astimezone(UTC),
         replayed=replayed,
     )

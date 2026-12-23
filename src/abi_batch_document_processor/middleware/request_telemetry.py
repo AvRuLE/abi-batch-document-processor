@@ -13,7 +13,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from abi_batch_document_processor.api.dependencies import is_batch_submission
+from abi_batch_document_processor.middleware.request_policy import is_batch_submission
 from abi_batch_document_processor.observability import Observability
 
 logger = logging.getLogger("abi_batch_document_processor.access")

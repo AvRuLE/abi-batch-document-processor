@@ -46,20 +46,29 @@ describe("batch submission schema", () => {
     expect(claimInputSchema.parse({ ...claim, document_text: "\ufeff" }).document_text).toBe("\ufeff");
   });
 
-  it("rejects unknown and server-managed fields at both levels", () => {
-    expect(batchSubmissionSchema.safeParse({ claims: [claim], status: "in_progress" }).success).toBe(false);
-    expect(batchSubmissionSchema.safeParse({
-      claims: [{ ...claim, status: "in_progress" }],
-    }).success).toBe(false);
+  it.each([
+    { level: "batch", input: { claims: [claim], status: "in_progress" } },
+    { level: "claim", input: { claims: [{ ...claim, status: "in_progress" }] } },
+  ])("rejects server-managed status at the $level level", ({ input }) => {
+    expect(batchSubmissionSchema.safeParse(input).success).toBe(false);
   });
 
-  it("applies the claim count and Unicode code-point limits", () => {
-    const text = "😀".repeat(limits.maxDocumentCodePoints);
-    expect(claimInputSchema.safeParse({ ...claim, document_text: text }).success).toBe(true);
-    expect(claimInputSchema.safeParse({ ...claim, document_text: text + "x" }).success).toBe(false);
-    expect(batchSubmissionSchema.safeParse({ claims: [] }).success).toBe(false);
-    expect(batchSubmissionSchema.safeParse({ claims: Array(limits.maxClaims).fill(claim) }).success).toBe(true);
-    expect(batchSubmissionSchema.safeParse({ claims: Array(limits.maxClaims + 1).fill(claim) }).success).toBe(false);
+  it.each([
+    { length: limits.maxDocumentCodePoints, valid: true },
+    { length: limits.maxDocumentCodePoints + 1, valid: false },
+  ])("validates a document of $length Unicode code points", ({ length, valid }) => {
+    const input = { ...claim, document_text: "😀".repeat(length) };
+    expect(claimInputSchema.safeParse(input).success).toBe(valid);
+  });
+
+  it.each([
+    { count: 0, valid: false },
+    { count: 1, valid: true },
+    { count: limits.maxClaims, valid: true },
+    { count: limits.maxClaims + 1, valid: false },
+  ])("validates a batch of $count claims", ({ count, valid }) => {
+    const claims = Array(count).fill(claim);
+    expect(batchSubmissionSchema.safeParse({ claims }).success).toBe(valid);
   });
 
   it("rejects an oversized claims array before reading any element", () => {

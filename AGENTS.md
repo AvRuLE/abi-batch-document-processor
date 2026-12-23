@@ -6,3 +6,13 @@
 - For production FastAPI development and review, use [the fastapi-production skill](.agents/skills/fastapi-production/SKILL.md).
 - Run the checks relevant to your changes. See [the testing guide](docs/testing.md) for unit, PostgreSQL integration, and browser checks.
 - Use example environment files for placeholders. Keep real credentials and local environment files out of Git.
+
+## Conventions
+
+- Prefer parameterized tests for repeated cases.
+- Type Python functions and check types before committing.
+- Prefer named results over complex tuples.
+- Simplify branching. Explain non-obvious checks.
+- Prefer framework features and shared middleware for common policies.
+- Use shared error handlers with targeted overrides.
+- Require HTTPS and restrict CORS outside local development.

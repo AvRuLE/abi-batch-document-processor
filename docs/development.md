@@ -21,19 +21,24 @@ PostgreSQL applies the initialization values when creating a fresh data volume. 
 
 Vite forwards local browser requests for `/api` to `http://127.0.0.1:8000`. Set `API_PROXY_TARGET` in the UI development environment to override the local proxy target. Configure the public `VITE_API_BASE_URL` at build time for staging or production when the API is served at a separate origin. Keep secrets out of `VITE_*` values because the browser bundle can expose them.
 
-With `DATABASE_URL` exported in the deployment environment, apply migrations, run the staging API, and build the frontend from the repository root. The API command assumes an HTTPS reverse proxy on the same host. Run the frontend build in a separate terminal.
+The staging and production API requires HTTPS for all requests, including health checks and CORS preflights. The app returns `403 HTTPS_REQUIRED` before reading the body when the ASGI server reports HTTP.
+
+When terminating TLS at a reverse proxy, restrict access to the API listener to that proxy and have the proxy overwrite incoming `X-Forwarded-Proto` and `X-Forwarded-For` with values it establishes. Enable Uvicorn proxy headers and set `--forwarded-allow-ips` to the immediate trusted proxy addresses. The app uses the scheme supplied by Uvicorn. Configure health checks through the HTTPS proxy or an HTTPS listener. See [Uvicorn's proxy guidance](https://uvicorn.dev/deployment/#proxies-and-forwarded-headers).
+
+With `DATABASE_URL` set in the deployment environment, apply migrations, run the staging API and build the frontend in a separate terminal. These commands assume an HTTPS reverse proxy running on the API host and connecting over IPv4 loopback.
 
 ```sh
 APP_ENV=staging make migrate
 APP_ENV=staging CORS_ORIGINS='["https://ui.example.com"]' \
-  uv run --locked uvicorn abi_batch_document_processor.main:app --host 127.0.0.1 --port 8000 --no-access-log
+  uv run --locked uvicorn abi_batch_document_processor.main:app \
+    --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
 ```
 
 ```sh
 VITE_API_BASE_URL=https://api.example.com npm --prefix ui run build -- --mode staging
 ```
 
-Set `CORS_ORIGINS` to a JSON list of exact frontend HTTP(S) origins when serving the frontend and API on different origins. The default is `[]`. The local Vite proxy uses the browser's same origin and requires no CORS setting. For production, use `APP_ENV=production` and Vite's default production build mode (`npm --prefix ui run build`).
+For separate frontend and API origins, set `CORS_ORIGINS` to a JSON list of exact HTTPS frontend origins in staging and production. The `test` environment also accepts exact HTTP origins. An empty list disables cross-origin access in those environments. Local development allows all origins regardless of the list and uses synthetic data only. The local Vite proxy uses the browser's same origin. For production, use `APP_ENV=production` and Vite's default production build mode (`npm --prefix ui run build`).
 
 ## Database migrations
 

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import (
@@ -13,32 +14,29 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from abi_batch_document_processor.api.dependencies import (
-    is_batch_submission,
-    is_business_request,
-)
 from abi_batch_document_processor.api.models.claims import ClaimSearchQuery
 from abi_batch_document_processor.api.models.errors import ErrorResponse, error_response
 from abi_batch_document_processor.api.models.ingestion import ClaimRequest
+from abi_batch_document_processor.middleware.request_policy import (
+    is_batch_submission,
+    is_business_request,
+)
 from abi_batch_document_processor.middleware.request_size import reject_large_body
 from abi_batch_document_processor.services.exceptions import (
     BatchError,
     BatchValidationError,
-    DuplicateClaimsError,
-    IdempotencyConflictError,
     Issue,
 )
 
 logger = logging.getLogger(__name__)
 _SERVER_FIELDS = frozenset({"status", "id", "batch_id", "created_at"})
+_SAFE_CLAIM_FIELDS = frozenset(ClaimRequest.model_fields) | _SERVER_FIELDS
 
 
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, handle_validation)
     app.add_exception_handler(HTTPException, handle_http_error)
-    app.add_exception_handler(BatchValidationError, handle_batch_error)
-    app.add_exception_handler(DuplicateClaimsError, handle_batch_error)
-    app.add_exception_handler(IdempotencyConflictError, handle_batch_error)
+    app.add_exception_handler(BatchError, handle_batch_error)
 
 
 async def handle_validation(request: Request, exc: Exception) -> Response:
@@ -52,49 +50,43 @@ async def handle_validation(request: Request, exc: Exception) -> Response:
         if kind == "json_invalid":
             return _malformed_json(request)
 
-        location = error["loc"]
-        field = None
-        index = None
-        if location[:2] == ("body", "claims"):
-            field = "claims"
-            if len(location) >= 3 and isinstance(location[2], int):
-                index = location[2]
-            if len(location) >= 4 and (
-                location[3] in ClaimRequest.model_fields
-                or location[3] in _SERVER_FIELDS
-            ):
-                field = location[3]
-        elif (
-            len(location) == 2
-            and location[0] == "body"
-            and location[1] in _SERVER_FIELDS
-        ):
-            field = location[1]
-        elif location == ("header", "Idempotency-Key"):
-            field = "Idempotency-Key"
-        elif (
-            len(location) == 2
-            and location[0] == "query"
-            and location[1] in ClaimSearchQuery.model_fields
-        ):
-            field = location[1]
-        elif len(location) == 2 and location[0] == "path":
-            field = location[1]
-
-        # Extra field names and all rejected input values come from the request.
-        message = error["msg"]
-        if kind == "extra_forbidden":
-            message = (
-                f"Remove {field}. The server sets this field."
-                if field in _SERVER_FIELDS
-                else "Remove the unsupported field."
-            )
-        issues.append(Issue(kind.upper(), message, index, field))
+        issues.append(_validation_issue(kind, error["msg"], error["loc"]))
 
     _set_batch_outcome(request.scope, "validation_error")
     return error_response(
         422, "VALIDATION_ERROR", "Correct the highlighted issues and try again.", issues
     )
+
+
+def _validation_issue(kind: str, message: str, location: Sequence[int | str]) -> Issue:
+    # Unknown field names and rejected values may contain sensitive input.
+    field: str | None = None
+    claim_index: int | None = None
+    match location:
+        case "body", "claims", index, str(name), *_ if name in _SAFE_CLAIM_FIELDS:
+            field = name
+            claim_index = index if isinstance(index, int) else None
+        case "body", "claims", int(index), *_:
+            field = "claims"
+            claim_index = index
+        case "body", "claims", *_:
+            field = "claims"
+        case "body", str(name) if name in _SERVER_FIELDS:
+            field = name
+        case "header", "Idempotency-Key":
+            field = "Idempotency-Key"
+        case "query", str(name) if name in ClaimSearchQuery.model_fields:
+            field = name
+        case "path", str(name):
+            field = name
+
+    if kind == "extra_forbidden":
+        message = (
+            f"Remove {field}. The server sets this field."
+            if field in _SERVER_FIELDS
+            else "Remove the unsupported field."
+        )
+    return Issue(kind.upper(), message, claim_index, field)
 
 
 def _set_batch_outcome(scope: Scope, outcome: str) -> None:
@@ -147,6 +139,8 @@ def _database_unavailable(exc: Exception) -> bool:
     sqlstate = getattr(exc.orig, "sqlstate", None)
     if sqlstate is None:
         return exc.connection_invalidated or isinstance(exc, OperationalError)
+    # PostgreSQL SQLSTATE distinguishes connection, lock, and capacity failures
+    # that merit a retry from other errors wrapped in the same DBAPI class.
     return (
         exc.connection_invalidated
         or sqlstate.startswith("08")

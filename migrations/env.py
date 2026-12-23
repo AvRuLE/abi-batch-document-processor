@@ -10,6 +10,7 @@ from abi_batch_document_processor.config import Settings
 from abi_batch_document_processor.data.schema import metadata
 
 config = context.config
+# A caller supplying a connection already manages logging for its process.
 if config.config_file_name is not None and config.attributes.get("connection") is None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
