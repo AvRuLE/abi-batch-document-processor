@@ -1,8 +1,9 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel
 
+from abi_batch_document_processor.api.dependencies import get_postgres as get_postgres
 from abi_batch_document_processor.data.postgres import Postgres
 
 router = APIRouter(prefix="/api/v1/health", tags=["health"])
@@ -10,11 +11,6 @@ router = APIRouter(prefix="/api/v1/health", tags=["health"])
 
 class HealthStatus(BaseModel):
     status: Literal["ok", "unready"]
-
-
-def get_postgres(request: Request) -> Postgres:
-    postgres: Postgres = request.app.state.postgres
-    return postgres
 
 
 @router.get(

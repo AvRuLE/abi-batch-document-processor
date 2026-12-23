@@ -27,6 +27,7 @@ class Postgres:
             max_overflow=0,
             pool_timeout=pool_timeout,
             pool_pre_ping=True,
+            hide_parameters=True,
         )
 
     def pool_counts(self) -> tuple[int, int]:
