@@ -4,7 +4,7 @@ Run these commands from the repository root.
 
 ## Unit test hooks
 
-Run `npm ci --prefix ui` and `make install-hooks` once per clone. The Git pre-commit hook blocks commits when `make test-unit` fails. That command runs Pytest unit tests and Vitest without Docker.
+Run `npm ci --prefix ui` and `make install-hooks` once per clone. The Git pre-commit hook runs strict mypy on `src/`, the UI TypeScript check, then `make test-unit`. Any failure blocks the commit. That command runs Pytest unit tests and Vitest without Docker.
 
 In a trusted Codex project, use `/hooks` to review and trust the project’s `Stop` hook. It runs the same unit tests when Codex hands control back. A failure prompts one follow-up attempt. If the tests still fail, the hook reports the failure and allows handoff.
 

@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import NamedTuple
 
 MAX_IDENTIFIER_LENGTH = 128
 MAX_CLAIMANT_NAME_LENGTH = 255
@@ -11,6 +12,7 @@ MAX_DOCUMENT_LENGTH = 50_000
 MAX_CLAIMS_PER_BATCH = 100
 MAX_AMOUNT_MINOR_UNITS = 9_007_199_254_740_991
 
+# Keep identifiers free of control characters and encodable as UTF-8.
 _INVALID_IDENTIFIER_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
@@ -56,6 +58,11 @@ def normalize_identifier(value: str) -> str:
     return value.strip()
 
 
+class ClaimIdentity(NamedTuple):
+    provider_code: str
+    external_claim_id: str
+
+
 @dataclass(frozen=True)
 class ClaimInput:
     provider_code: ProviderCode
@@ -69,5 +76,7 @@ class ClaimInput:
     document_text: str
 
     @property
-    def key(self) -> tuple[ProviderCode, str]:
-        return self.provider_code, self.external_claim_id
+    def key(self) -> ClaimIdentity:
+        return ClaimIdentity(
+            provider_code=self.provider_code, external_claim_id=self.external_claim_id
+        )
