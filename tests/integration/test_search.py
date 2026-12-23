@@ -131,9 +131,8 @@ async def test_keyset_traversal_with_tied_batches_and_newer_insert(
     assert first_page.json()["items"][0]["external_claim_id"] == "999"
 
 
-async def test_exact_filters_submission_boundaries_and_document(
-    migrated_app: FastAPI, client: AsyncClient
-) -> None:
+@pytest.fixture
+async def search_claim_id(migrated_app: FastAPI) -> UUID:
     batch = UUID(int=1)
     ids = await insert_batch(
         migrated_app,
@@ -154,6 +153,39 @@ async def test_exact_filters_submission_boundaries_and_document(
         [("ZURICH", "000-X", "P.a")],
     )
 
+    return ids["AXA", "000-X"]
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({"policy_number": "p.a"}, []),
+        ({"external_claim_id": "000-X"}, ["AIG", "AXA", "ZURICH"]),
+        ({"external_claim_id": "000-x"}, ["AXA"]),
+        ({"policy_number": "P.a"}, ["AXA", "AXA", "ZURICH"]),
+        ({"provider_code": "AXA"}, ["AXA", "AXA"]),
+        ({"batch_id": str(UUID(int=1)), "limit": "100"}, ["AIG", "AXA"]),
+        ({"submitted_to": "2026-03-10T04:00:00Z"}, ["ZURICH"]),
+        ({"submitted_from": "2026-03-11T04:00:00Z"}, ["AXA"]),
+        ({"batch_id": str(UUID(int=999))}, []),
+    ],
+)
+async def test_exact_search_filters(
+    client: AsyncClient,
+    search_claim_id: UUID,
+    filters: dict[str, str],
+    expected: list[str],
+) -> None:
+    response = await client.get(CLAIMS_PATH, params=filters)
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [item["provider_code"] for item in items] == expected
+    assert all("document_text" not in item for item in items)
+
+
+async def test_combined_search_and_document(
+    client: AsyncClient, search_claim_id: UUID
+) -> None:
     response = await client.get(
         CLAIMS_PATH,
         params={
@@ -167,12 +199,12 @@ async def test_exact_filters_submission_boundaries_and_document(
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     page = response.json()
-    claim_id = str(ids["AXA", "000-X"])
+    claim_id = str(search_claim_id)
     assert page == {
         "items": [
             {
                 "id": claim_id,
-                "batch_id": str(batch),
+                "batch_id": str(UUID(int=1)),
                 "submitted_at": "2026-03-10T04:00:00Z",
                 "created_at": page["items"][0]["created_at"],
                 "provider_code": "AXA",
@@ -190,23 +222,6 @@ async def test_exact_filters_submission_boundaries_and_document(
         "next_cursor": None,
     }
     assert page["items"][0]["created_at"].endswith("Z")
-
-    for filters, expected in (
-        ({"policy_number": "p.a"}, []),
-        ({"external_claim_id": "000-X"}, ["AIG", "AXA", "ZURICH"]),
-        ({"external_claim_id": "000-x"}, ["AXA"]),
-        ({"policy_number": "P.a"}, ["AXA", "AXA", "ZURICH"]),
-        ({"provider_code": "AXA"}, ["AXA", "AXA"]),
-        ({"batch_id": str(batch), "limit": "100"}, ["AIG", "AXA"]),
-        ({"submitted_to": "2026-03-10T04:00:00Z"}, ["ZURICH"]),
-        ({"submitted_from": "2026-03-11T04:00:00Z"}, ["AXA"]),
-        ({"batch_id": str(UUID(int=999))}, []),
-    ):
-        response = await client.get(CLAIMS_PATH, params=filters)
-        assert response.status_code == 200
-        items = response.json()["items"]
-        assert [item["provider_code"] for item in items] == expected
-        assert all("document_text" not in item for item in items)
 
     document = await client.get(f"{CLAIMS_PATH}/{claim_id}/document")
     assert document.status_code == 200
