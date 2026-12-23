@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 AppEnvironment = Literal["local", "test", "staging", "production"]
+HTTPS_ENVIRONMENTS = frozenset({"staging", "production"})
 
 
 class Settings(BaseSettings):
@@ -41,7 +42,11 @@ class Settings(BaseSettings):
         return origins
 
     @model_validator(mode="after")
-    def require_database_url(self) -> Self:
+    def validate_environment(self) -> Self:
+        if self.requires_https and any(
+            origin.scheme != "https" for origin in self.cors_origins
+        ):
+            raise ValueError("CORS_ORIGINS must use HTTPS in staging and production")
         if self.database_url is None and self.app_env == "local":
             url = URL.create(
                 "postgresql",
@@ -55,6 +60,16 @@ class Settings(BaseSettings):
         if not self.database_url:
             raise ValueError("DATABASE_URL is required")
         return self
+
+    @property
+    def requires_https(self) -> bool:
+        return self.app_env in HTTPS_ENVIRONMENTS
+
+    @property
+    def cors_allow_origins(self) -> list[str]:
+        if self.app_env == "local":
+            return ["*"]
+        return [str(origin).rstrip("/") for origin in self.cors_origins]
 
     @property
     def expose_metrics(self) -> bool:

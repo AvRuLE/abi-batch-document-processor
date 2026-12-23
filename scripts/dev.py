@@ -7,8 +7,11 @@ import sys
 import time
 from pathlib import Path
 
+from abi_batch_document_processor.config import Settings
+
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ("docker", "compose", "up", "-d", "--wait", "db")
+MIGRATE = ("uv", "run", "--locked", "alembic", "upgrade", "head")
 API = (
     "uv",
     "run",
@@ -51,12 +54,27 @@ def main(mode: str) -> int:
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     try:
-        database = subprocess.Popen(DATABASE, cwd=ROOT, start_new_session=True)
-        processes.append(database)
-        status = database.wait()
-        processes.remove(database)
-        if status:
-            return status
+        settings = Settings(_env_file=ROOT / ".env")
+        compose_settings = Settings(
+            _env_file=ROOT / ".env", app_env="local", database_url=None
+        )
+        if (
+            settings.app_env == "local"
+            and settings.database_conninfo == compose_settings.database_conninfo
+        ):
+            for command in (DATABASE, MIGRATE):
+                process = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
+                processes.append(process)
+                status = process.wait()
+                processes.remove(process)
+                if status:
+                    return status if status >= 0 else 128 - status
+        else:
+            print(
+                "Using the configured database. Apply schema migrations separately "
+                "with make migrate.",
+                flush=True,
+            )
 
         commands = (API, UI) if mode == "dev" else (API,)
         for command in commands:

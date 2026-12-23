@@ -1,4 +1,6 @@
 #!/bin/sh
 set -eu
 
+uv run --locked mypy
+npm --prefix ui run typecheck
 exec make test-unit
