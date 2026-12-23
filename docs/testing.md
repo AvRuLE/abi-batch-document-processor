@@ -10,7 +10,7 @@ In a trusted Codex project, use `/hooks` to review and trust the project’s `St
 
 ## GitHub CI
 
-Changes to `main` require a pull request with a passing **Unit and end-to-end tests** check. CI runs both unit suites and the Playwright smoke test against FastAPI, PostgreSQL, and the React UI.
+Changes to `main` require a pull request with a passing **Unit and end-to-end tests** check. CI runs Ruff, mypy, both unit suites, the PostgreSQL Testcontainers integration suite, the frontend typecheck and build, and the Playwright suite against FastAPI, PostgreSQL, and the React UI.
 
 ## Backend
 
@@ -21,7 +21,7 @@ uv run --locked pytest tests/unit
 uv run --locked pytest tests/integration
 ```
 
-Unit tests run without Docker. Integration tests require a running Docker engine. Testcontainers creates a disposable PostgreSQL instance and gives the tests its connection URL.
+Unit tests run without Docker. Integration tests require a running Docker engine. Testcontainers starts PostgreSQL 17, and the claim integration tests apply the Alembic migrations to disposable databases inside that instance.
 
 ## Frontend
 
@@ -36,7 +36,7 @@ To build using Vite's staging mode, run `npm --prefix ui run build -- --mode sta
 
 ## Full stack
 
-Open a terminal and run `make dev`. From another terminal, install the Playwright browsers and run the smoke test against the running stack:
+Open a terminal and run `make dev`. From another terminal, install Chromium and run the Playwright suite against the running stack.
 
 ```sh
 cd ui
@@ -44,4 +44,6 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright defaults to `http://127.0.0.1:5173`. Set `PLAYWRIGHT_BASE_URL` to test a different running frontend. The smoke test checks the health status displayed in the browser using the running API and PostgreSQL. Press Ctrl+C in the terminal running `make dev`, then run `make stop` from the repository root.
+Playwright defaults to `http://127.0.0.1:5173`. Set `PLAYWRIGHT_BASE_URL` to test a different running frontend backed by a test database. The suite checks system health, JSON upload and preview, validation feedback, duplicate inspection with draft preservation, manual entry, combined history filters, and original batch and document inspection. The retry test lets the API commit a batch, drops the receipt in the browser, and verifies that retrying with the same key returns the original receipt.
+
+Reviewer tests generate unique synthetic identifiers and leave successful submissions in the test database. Press Ctrl+C in the terminal running `make dev`, then run `make stop` from the repository root.

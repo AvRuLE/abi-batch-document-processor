@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "provider_code": "AXA",
+      "external_claim_id": "DEMO-ATOMIC-001",
+      "policy_number": "000-DEMO-52",
+      "claimant_name": "Example Transport Ltd.",
+      "claim_type": "MOTOR",
+      "claimed_amount_minor_units": 125000,
+      "currency": "EUR",
+      "received_at": "2025-01-15T10:30:00Z",
+      "document_text": "Vehicle damage claim.\nRepair estimate attached to the original report."
+    }
+  ]
+}
