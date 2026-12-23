@@ -10,7 +10,13 @@ In a trusted Codex project, use `/hooks` to review and trust the project’s `St
 
 ## GitHub CI
 
-Changes to `main` require a pull request with a passing **Unit and end-to-end tests** check. CI runs Ruff, mypy, both unit suites, the PostgreSQL Testcontainers integration suite, the frontend typecheck and build, and the Playwright suite against FastAPI, PostgreSQL, and the React UI.
+On pull requests targeting `main` and pushes to `main`, three jobs run in parallel on separate runners.
+
+- Unit tests run alongside Ruff, mypy, the frontend typecheck and the frontend build in one job.
+- Integration tests use PostgreSQL through Testcontainers.
+- Playwright runs Chromium against FastAPI, Compose PostgreSQL and the React UI.
+
+The required **Unit and end-to-end tests** check passes only when all three jobs succeed.
 
 ## Backend
 
