@@ -31,15 +31,28 @@ jobs:
           uv sync --locked
           npm ci --prefix ui
 
-      - name: Install Playwright Chromium
-        working-directory: ui
-        run: npx --no-install playwright install --with-deps chromium
+      - name: Check Python lint and types
+        run: |
+          uv run --locked ruff check .
+          uv run --locked mypy
 
       - name: Run unit tests
         run: make test-unit
 
-      - name: Run Chromium smoke test
-        id: smoke
+      - name: Run PostgreSQL integration tests
+        run: uv run --locked pytest tests/integration
+
+      - name: Check frontend types and build
+        run: |
+          npm --prefix ui run typecheck
+          npm --prefix ui run build
+
+      - name: Install Playwright Chromium
+        working-directory: ui
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: Run Chromium end-to-end tests
+        id: browser
         shell: bash
         run: |
           stack_log="$RUNNER_TEMP/dev-stack.log"
@@ -80,5 +93,5 @@ jobs:
           npm --prefix ui run test:e2e
 
       - name: Stop Compose
-        if: always() && steps.smoke.conclusion != 'skipped'
+        if: always() && steps.browser.conclusion != 'skipped'
         run: docker compose down --volumes
