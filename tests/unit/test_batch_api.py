@@ -16,6 +16,7 @@ from abi_batch_document_processor.api.routes import batches
 from abi_batch_document_processor.main import create_app
 from abi_batch_document_processor.middleware.request_size import MAX_BATCH_BODY_BYTES
 from abi_batch_document_processor.services.exceptions import (
+    BatchError,
     BatchValidationError,
     DuplicateClaimsError,
     IdempotencyConflictError,
@@ -95,6 +96,11 @@ async def test_batch_receipt_and_normalized_input(
     assert claim.document_text == "private document"
 
 
+class UnregisteredBatchConflict(BatchError):
+    code = "BATCH_CONFLICT"
+    message = "Retry with a different batch."
+
+
 @pytest.mark.parametrize(
     ("exception", "status", "code", "has_issue"),
     [
@@ -114,6 +120,7 @@ async def test_batch_receipt_and_normalized_input(
             "DUPLICATE_CLAIMS",
             True,
         ),
+        (UnregisteredBatchConflict(), 409, "BATCH_CONFLICT", False),
         (IdempotencyConflictError(), 409, "IDEMPOTENCY_KEY_CONFLICT", False),
         (PoolTimeout("sensitive exception"), 503, "DATABASE_UNAVAILABLE", False),
         (
@@ -142,6 +149,8 @@ async def test_error_mapping_and_redaction(
 
     assert response.status_code == status
     assert response.json()["code"] == code
+    if isinstance(exception, BatchError):
+        assert response.json()["message"] == exception.message
     assert bool(response.json()["errors"]) is has_issue
     if has_issue:
         assert response.json()["errors"][0]["claim_index"] == 0
@@ -316,9 +325,9 @@ async def test_batch_cors_preflight(api: ApiFixture) -> None:
     assert response.headers["Access-Control-Allow-Origin"] == "*"
 
 
-@pytest.fixture
-async def batch_operation(api: ApiFixture) -> dict[str, Any]:
-    schema = (await api.client.get("/openapi.json")).json()
+@pytest.fixture(scope="module")
+def batch_operation() -> dict[str, Any]:
+    schema = create_app().openapi()
     operation: dict[str, Any] = schema["paths"][PATH]["post"]
     return operation
 
