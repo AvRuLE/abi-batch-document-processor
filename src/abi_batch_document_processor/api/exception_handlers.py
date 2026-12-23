@@ -17,6 +17,7 @@ from abi_batch_document_processor.api.dependencies import (
     is_batch_submission,
     is_business_request,
 )
+from abi_batch_document_processor.api.models.claims import ClaimSearchQuery
 from abi_batch_document_processor.api.models.errors import ErrorResponse, error_response
 from abi_batch_document_processor.api.models.ingestion import ClaimRequest
 from abi_batch_document_processor.middleware.request_size import reject_large_body
@@ -71,6 +72,12 @@ async def handle_validation(request: Request, exc: Exception) -> Response:
             field = location[1]
         elif location == ("header", "Idempotency-Key"):
             field = "Idempotency-Key"
+        elif (
+            len(location) == 2
+            and location[0] == "query"
+            and location[1] in ClaimSearchQuery.model_fields
+        ):
+            field = location[1]
         elif len(location) == 2 and location[0] == "path":
             field = location[1]
 

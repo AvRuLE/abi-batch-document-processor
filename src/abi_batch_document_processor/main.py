@@ -13,6 +13,7 @@ from abi_batch_document_processor.api.exception_handlers import (
 )
 from abi_batch_document_processor.api.health import router as health_router
 from abi_batch_document_processor.api.routes.batches import router as batches_router
+from abi_batch_document_processor.api.routes.claims import router as claims_router
 from abi_batch_document_processor.config import Settings
 from abi_batch_document_processor.data.postgres import Postgres
 from abi_batch_document_processor.middleware.request_size import (
@@ -94,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(batches_router)
+    app.include_router(claims_router)
     return app
 
 
