@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from abi_batch_document_processor.api.models.claims import ClaimSearchQuery
 from abi_batch_document_processor.api.models.errors import ErrorResponse, error_response
 from abi_batch_document_processor.api.models.ingestion import ClaimRequest
 from abi_batch_document_processor.middleware.request_policy import (
@@ -74,6 +75,8 @@ def _validation_issue(kind: str, message: str, location: Sequence[int | str]) ->
             field = name
         case "header", "Idempotency-Key":
             field = "Idempotency-Key"
+        case "query", str(name) if name in ClaimSearchQuery.model_fields:
+            field = name
         case "path", str(name):
             field = name
 
