@@ -10,6 +10,7 @@
 ## Conventions
 
 - Prefer parameterized tests for repeated cases.
+- Define schemas in SQLAlchemy. Autogenerate, review, and commit self-contained Alembic migrations.
 - Type Python functions and check types before committing.
 - Prefer named results over complex tuples.
 - Simplify branching. Explain non-obvious checks.

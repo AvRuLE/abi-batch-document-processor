@@ -1,4 +1,4 @@
-.PHONY: api ui dev migrate observability stop test-unit install-hooks
+.PHONY: api ui dev migrate migration migration-check observability stop test-unit install-hooks
 
 api:
 	uv run --locked python scripts/dev.py api
@@ -11,6 +11,13 @@ dev:
 
 migrate:
 	uv run --locked alembic upgrade head
+
+migration:
+	$(if $(strip $(message)),,$(error Usage: make migration message="Describe the schema change"))
+	uv run --locked alembic revision --autogenerate -m "$$message"
+
+migration-check:
+	uv run --locked alembic check
 
 observability:
 	docker compose --profile observability up -d --wait prometheus tempo grafana

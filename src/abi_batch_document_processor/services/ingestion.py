@@ -33,6 +33,8 @@ async def ingest_batch(
 
     async with postgres.engine.begin() as connection:
         await configure_ingestion_transaction(connection)
+        # The unique index makes same-key inserts wait for the first transaction.
+        # A commit triggers replay checks. A rollback lets this insert proceed.
         created = await insert_batch(connection, idempotency_key, fingerprint)
         replayed = created is None
         stored_batch: ExistingBatch | InsertedBatch
