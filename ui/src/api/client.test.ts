@@ -13,11 +13,15 @@ const api = createApiClient("");
 afterEach(() => vi.unstubAllGlobals());
 
 describe("submitBatch", () => {
-  it("sends raw JSON unchanged and accepts additional receipt fields", async () => {
-    const fetch = vi.fn().mockResolvedValue(Response.json({ ...receipt, future_field: true }, { status: 201 }));
+  it.each([
+    { status: 201, replayed: false },
+    { status: 200, replayed: true },
+  ])("preserves raw JSON and accepts an HTTP $status receipt", async ({ status, replayed }) => {
+    const expected = { ...receipt, replayed };
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ...expected, future_field: true }, { status }));
     vi.stubGlobal("fetch", fetch);
     const raw = ' { "claims": [{ "claimed_amount_minor_units": 100.0, "extra": null }] }\n';
-    await expect(api.submitBatch(raw, key)).resolves.toEqual(receipt);
+    await expect(api.submitBatch(raw, key)).resolves.toEqual(expected);
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/batches", {
       method: "POST",
       cache: "no-store",
@@ -25,12 +29,6 @@ describe("submitBatch", () => {
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       signal: expect.any(AbortSignal),
     });
-  });
-
-  it("accepts an HTTP 200 replay receipt", async () => {
-    const replay = { ...receipt, replayed: true };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(replay)));
-    await expect(api.submitBatch("{}", key)).resolves.toEqual(replay);
   });
 
   it("preserves structured failures and the request ID", async () => {

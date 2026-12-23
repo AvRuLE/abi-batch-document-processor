@@ -30,13 +30,13 @@ describe("claim history filters", () => {
     });
   });
 
-  it("supports either date bound and leaves an out-of-range upper bound open", () => {
+  it.each([
+    [{ fromDate: "0099-12-31" }, { submitted_from: "0099-12-31T00:00:00.000Z" }],
+    [{ toDate: "2024-02-29" }, { submitted_to: "2024-03-01T00:00:00.000Z" }],
+    [{ toDate: "9999-12-31" }, {}],
+  ] as const)("builds UTC bounds for %j", (dates, expected) => {
     vi.stubEnv("TZ", "UTC");
-    expect(buildClaimFilters({ ...emptyFilters, fromDate: "0099-12-31" }))
-      .toEqual({ submitted_from: "0099-12-31T00:00:00.000Z" });
-    expect(buildClaimFilters({ ...emptyFilters, toDate: "2024-02-29" }))
-      .toEqual({ submitted_to: "2024-03-01T00:00:00.000Z" });
-    expect(buildClaimFilters({ ...emptyFilters, toDate: "9999-12-31" })).toEqual({});
+    expect(buildClaimFilters({ ...emptyFilters, ...dates })).toEqual(expected);
   });
 
   it("rejects a reversed date range before requesting claims", () => {

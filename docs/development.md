@@ -42,6 +42,10 @@ For separate frontend and API origins, set `CORS_ORIGINS` to a JSON list of exac
 
 ## Database migrations
 
+Start with a local database at the latest revision (`make migrate`). Edit [the SQLAlchemy schema](../src/abi_batch_document_processor/data/schema.py), then run `make migration message="Describe the schema change"`. Alembic compares the configured database with the edited metadata and writes a draft under `migrations/versions/`.
+
+Review both migration directions, especially renames, destructive operations, and any required data backfills. Keep revisions independent of live application models. Run `make migrate` followed by `make migration-check` to verify that Alembic detects no remaining differences. Commit the schema and revision together.
+
 The local launcher applies `alembic upgrade head` after the Compose database is healthy and stops if migration fails. For an external database, run `make migrate` with the matching environment before starting the API. Deployments should run one migration step before rolling out API workers. If a migration fails, resolve the error and rerun `make migrate` before startup.
 
 ## Application layout
