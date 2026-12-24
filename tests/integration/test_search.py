@@ -67,9 +67,10 @@ async def insert_batch(
         return {(row.provider_code, row.external_claim_id): row.id for row in result}
 
 
-async def test_keyset_traversal_with_tied_batches_and_newer_insert(
+async def test_claim_cursor_keeps_its_order_when_a_newer_batch_arrives(
     migrated_app: FastAPI, client: AsyncClient
 ) -> None:
+    # Given stored batches with tied and distinct submission times.
     id_with_max_unicode = "🚗" * 128
     await insert_batch(
         migrated_app,
@@ -94,6 +95,7 @@ async def test_keyset_traversal_with_tied_batches_and_newer_insert(
         [("AIG", "003", "P1")],
     )
 
+    # When a reviewer pages through results while a newer batch arrives.
     cursor = None
     observed: list[tuple[str, str]] = []
     for index in range(3):
@@ -119,6 +121,7 @@ async def test_keyset_traversal_with_tied_batches_and_newer_insert(
                 [("AXA", "999", "P1")],
             )
 
+    # Then the traversal returns every original claim in order.
     assert observed == [
         ("AXA", "000"),
         ("AXA", id_with_max_unicode),
@@ -127,7 +130,10 @@ async def test_keyset_traversal_with_tied_batches_and_newer_insert(
         ("ALLIANZ", "002"),
         ("AIG", "003"),
     ]
+    # When the reviewer starts a new search.
     first_page = await client.get(CLAIMS_PATH, params={"limit": 1})
+
+    # Then the new batch appears first.
     assert first_page.json()["items"][0]["external_claim_id"] == "999"
 
 
@@ -169,23 +175,43 @@ async def search_claim_id(migrated_app: FastAPI) -> UUID:
         ({"submitted_from": "2026-03-11T04:00:00Z"}, ["AXA"]),
         ({"batch_id": str(UUID(int=999))}, []),
     ],
+    ids=[
+        "policy-is-case-sensitive",
+        "shared-external-id",
+        "external-id-is-case-sensitive",
+        "exact-policy",
+        "exact-provider",
+        "exact-batch",
+        "exclusive-upper-time-bound",
+        "inclusive-lower-time-bound",
+        "missing-batch",
+    ],
 )
-async def test_exact_search_filters(
+async def test_claim_search_returns_only_exact_filter_matches(
     client: AsyncClient,
     search_claim_id: UUID,
     filters: dict[str, str],
     expected: list[str],
 ) -> None:
+    # Given stored claims with distinct identifiers, batches, and submission times.
+
+    # When the reviewer searches with an exact filter.
     response = await client.get(CLAIMS_PATH, params=filters)
+
+    # Then only matching claim metadata is returned.
     assert response.status_code == 200
     items = response.json()["items"]
     assert [item["provider_code"] for item in items] == expected
     assert all("document_text" not in item for item in items)
 
 
-async def test_combined_search_and_document(
+async def test_combined_filters_find_claim_metadata_and_document_is_read_separately(
     client: AsyncClient, search_claim_id: UUID
 ) -> None:
+    # Given a stored claim that matches every filter.
+    claim_id = str(search_claim_id)
+
+    # When the reviewer searches with combined filters and extra whitespace.
     response = await client.get(
         CLAIMS_PATH,
         params={
@@ -196,10 +222,11 @@ async def test_combined_search_and_document(
             "submitted_to": "2026-03-11T04:00:00Z",
         },
     )
+
+    # Then only the matching claim's metadata is returned without caching.
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     page = response.json()
-    claim_id = str(search_claim_id)
     assert page == {
         "items": [
             {
@@ -223,13 +250,19 @@ async def test_combined_search_and_document(
     }
     assert page["items"][0]["created_at"].endswith("Z")
 
+    # When the reviewer requests the matching claim's document.
     document = await client.get(f"{CLAIMS_PATH}/{claim_id}/document")
+
+    # Then its original formatting is preserved without caching.
     assert document.status_code == 200
     assert document.headers["Cache-Control"] == "no-store"
     assert document.json() == {"claim_id": claim_id, "document_text": DOCUMENT_TEXT}
 
+    # When the reviewer requests a missing claim's document.
     missing_id = UUID(int=999)
     missing = await client.get(f"{CLAIMS_PATH}/{missing_id}/document")
+
+    # Then the response identifies the error without revealing the ID.
     assert missing.status_code == 404
     assert missing.json()["code"] == "CLAIM_NOT_FOUND"
     assert missing.json()["errors"] == []
@@ -268,11 +301,34 @@ async def test_combined_search_and_document(
             "submitted_to",
         ),
     ],
+    ids=[
+        "invalid-cursor-characters",
+        "empty-cursor",
+        "empty-cursor-list",
+        "oversized-cursor",
+        "invalid-cursor-values",
+        "zero-limit",
+        "limit-over-maximum",
+        "fractional-limit",
+        "invalid-batch-id",
+        "unknown-provider",
+        "external-id-with-nul",
+        "blank-policy",
+        "timestamp-without-timezone",
+        "timestamp-with-non-utc-offset",
+        "reversed-time-range",
+        "empty-time-range",
+    ],
 )
-async def test_invalid_claim_search(
+async def test_invalid_search_parameters_report_the_field_without_echoing_its_value(
     client: AsyncClient, params: dict[str, str], error_field: str
 ) -> None:
+    # Given invalid search parameters.
+
+    # When a reviewer searches with those parameters.
     response = await client.get(CLAIMS_PATH, params=params)
+
+    # Then the invalid field is identified and private values are omitted.
     assert response.status_code == 422
     error = response.json()
     assert error["code"] == "VALIDATION_ERROR"
@@ -281,7 +337,10 @@ async def test_invalid_claim_search(
     assert "2026-03" not in response.text
 
 
-async def test_populated_postgres_query_plans(migrated_app: FastAPI) -> None:
+async def test_claim_search_uses_indexes_and_omits_documents_at_scale(
+    migrated_app: FastAPI,
+) -> None:
+    # Given a populated database with current planner statistics.
     postgres: Postgres = migrated_app.state.postgres
     selected_batch = UUID(int=501)
     selected_external_id = f"{selected_batch}-1"
@@ -333,6 +392,7 @@ async def test_populated_postgres_query_plans(migrated_app: FastAPI) -> None:
                 "ix_claims_policy_number",
             ),
         ):
+            # When PostgreSQL executes the search with these filters.
             statement = search_claims_statement(filters, after)
             sql = str(
                 statement.compile(
@@ -344,6 +404,8 @@ async def test_populated_postgres_query_plans(migrated_app: FastAPI) -> None:
                     text(f"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) {sql}")
                 )
             ).scalar_one()
+
+            # Then the plan uses the expected index and leaves out document text.
             root = plan[0]["Plan"]
             assert "claims.document_text" not in root["Output"]
             assert 0 < root["Actual Rows"] <= filters.limit + 1

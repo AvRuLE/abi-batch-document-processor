@@ -46,31 +46,46 @@ async function pastePreview(page: Page, body: string) {
   await previewBatch(page);
 }
 
-test("uploads, previews, and submits a JSON file for review", async ({ page }) => {
+test("a reviewer can submit a JSON file and inspect the accepted batch", async ({ page }) => {
+  // Given a two-claim JSON file and the import form
   const zurich = syntheticClaim("upload-zurich", "ZURICH");
   const axa = syntheticClaim("upload-axa");
   const body = JSON.stringify({ claims: [zurich, axa] }, null, 2);
 
   await page.goto("/");
   await openJsonImport(page);
+
+  // When the reviewer loads the file
   await page.getByLabel("Upload JSON file").setInputFiles({
     name: "synthetic-claims.json",
     mimeType: "application/json",
     buffer: Buffer.from(body),
   });
+
+  // Then the form shows the original JSON
   await expect(page.getByRole("status")).toContainText("Loaded synthetic-claims.json.");
   await expect(page.getByLabel("Batch JSON")).toHaveValue(body);
+
+  // When the reviewer previews the file
   await previewBatch(page);
+
+  // Then the preview shows the claim
   await expect(page.getByText(zurich.external_claim_id, { exact: true })).toBeVisible();
 
+  // When the reviewer submits the preview
   const submitted = await submitPreview(page);
+
+  // Then the API accepts the original JSON and confirms both claims
   expect(submitted.status()).toBe(201);
   expect(submitted.request().postData()).toBe(body);
   const receipt: BatchReceipt = await submitted.json();
   await expect(page.getByRole("heading", { name: "Batch submitted" })).toBeVisible();
   await expect(page.getByRole("status")).toContainText("2 claims accepted");
+
+  // When the reviewer opens the submitted batch
   await page.getByRole("button", { name: "View submitted batch" }).click();
 
+  // Then the batch lists both accepted claims
   const batch = page.getByRole("dialog", { name: "Submitted batch" });
   await expect(batch.getByText(receipt.batch_id, { exact: true })).toBeVisible();
   await expect(batch.getByRole("list").getByRole("button")).toHaveText([
@@ -79,7 +94,8 @@ test("uploads, previews, and submits a JSON file for review", async ({ page }) =
   ]);
 });
 
-test("inspects a stored duplicate while preserving the rejected batch draft", async ({ page }) => {
+test("a duplicate submission preserves the draft and links to the stored claim", async ({ page }) => {
+  // Given one claim already belongs to an accepted batch
   const original = syntheticClaim("duplicate");
   const newClaim = syntheticClaim("duplicate-companion");
   await page.goto("/");
@@ -90,11 +106,14 @@ test("inspects a stored duplicate while preserving the rejected batch draft", as
   const receipt: BatchReceipt = await submitted.json();
   await page.getByRole("button", { name: "Start another batch" }).click();
 
+  // When another batch contains that claim and a new claim
   const draft = JSON.stringify({
     claims: [newClaim, { ...original, document_text: "Unsaved replacement document" }],
   }, null, 2);
   await pastePreview(page, draft);
   const rejected = await submitPreview(page);
+
+  // Then the batch is rejected and the issue identifies the duplicate
   expect(rejected.status()).toBe(409);
   expect(await rejected.json()).toMatchObject({
     code: "DUPLICATE_CLAIMS",
@@ -103,42 +122,59 @@ test("inspects a stored duplicate while preserving the rejected batch draft", as
 
   const issue = page.getByRole("alert");
   await expect(issue).toContainText("Claim 2");
+
+  // When the reviewer follows the duplicate link
   await issue.getByRole("button", { name: "View existing claim" }).click();
 
+  // Then the stored claim is available and the document stays hidden
   const claim = page.getByRole("dialog", { name: "Claim details" });
   await expect(claim.getByText(original.external_claim_id, { exact: true })).toBeVisible();
   const document = claim.getByRole("region", { name: "Document text" });
   await expect(document).toBeHidden();
+
+  // When the reviewer requests the document
   const [retrieved] = await Promise.all([
     page.waitForResponse((response) =>
       /^\/api\/v1\/claims\/[^/]+\/document$/.test(new URL(response.url()).pathname),
     ),
     claim.getByRole("button", { name: "View document" }).click(),
   ]);
+
+  // Then the original stored document appears
   expect(retrieved.status()).toBe(200);
   expect(await retrieved.json()).toMatchObject({ document_text: original.document_text });
   await expect(document).toContainText("Supporting details");
+
+  // When the reviewer follows the original batch link
   await claim.getByRole("button", { name: "View original batch" }).click();
 
+  // Then the original batch contains only the stored claim
   const batch = page.getByRole("dialog", { name: "Submitted batch" });
   await expect(batch.getByText(receipt.batch_id, { exact: true })).toBeVisible();
   await expect(batch.getByRole("list").getByRole("button")).toHaveText([original.external_claim_id]);
+
+  // When the reviewer returns to the rejected batch
   await batch.getByRole("button", { name: "Close" }).click();
+
+  // Then the issue and the original editable draft are still available
   await expect(issue).toContainText("Claim 2");
   await page.getByRole("button", { name: "Edit batch" }).click();
   await expect(page.getByLabel("Batch JSON")).toHaveValue(draft);
 
+  // When the reviewer searches for the new claim
   await page.getByRole("tab", { name: "Claims", exact: true }).click();
   await page.getByLabel("External claim ID").fill(newClaim.external_claim_id);
   await page.getByRole("button", { name: "Apply filters" }).click();
+
+  // Then the new claim was never stored and the draft remains intact
   await expect(page.getByText("No claims match these filters")).toBeVisible();
   await page.getByRole("tab", { name: "Submit batch" }).click();
   await expect(page.getByLabel("Batch JSON")).toHaveValue(draft);
 });
 
-test("shows server validation for a decimal amount and retains the original JSON", async ({ page }) => {
+test("a decimal amount rejected by the API leaves the original JSON editable", async ({ page }) => {
+  // Given a decimal token that the JSON preview reads as an integer
   const input = syntheticClaim("validation");
-  // JSON parsing for the preview sees an integer, while the API validates the original token.
   const body = JSON.stringify({ claims: [input] }).replace(
     '"claimed_amount_minor_units":1250',
     '"claimed_amount_minor_units":1250.0',
@@ -147,7 +183,10 @@ test("shows server validation for a decimal amount and retains the original JSON
   await openJsonImport(page);
   await pastePreview(page, body);
 
+  // When the reviewer submits the preview
   const rejected = await submitPreview(page);
+
+  // Then the API error identifies the amount field and the editor keeps the source JSON
   expect(rejected.status()).toBe(422);
   expect(await rejected.json()).toMatchObject({
     code: "VALIDATION_ERROR",
@@ -158,7 +197,8 @@ test("shows server validation for a decimal amount and retains the original JSON
   await expect(page.getByLabel("Batch JSON")).toHaveValue(body);
 });
 
-test("retries an unchanged batch with the same key after its committed receipt is lost", async ({ page }) => {
+test("retrying after a lost response retrieves the original receipt with the same key", async ({ page }) => {
+  // Given a preview whose first submission will commit but lose its response
   const input = syntheticClaim("retry");
   const body = JSON.stringify({ claims: [input] }, null, 2);
   await page.goto("/");
@@ -185,14 +225,21 @@ test("retries an unchanged batch with the same key after its committed receipt i
     }
   });
 
+  // When the reviewer submits the batch
   await page.getByRole("button", { name: "Submit batch", exact: true }).click();
+
+  // Then the preview stays locked while the outcome is uncertain
   await expect(page.getByRole("alert")).toContainText("couldn’t confirm the outcome");
   await expect(page.getByRole("button", { name: "Edit batch" })).toBeHidden();
   await expect(page.getByText(input.external_claim_id, { exact: true })).toBeVisible();
+
+  // When the reviewer retries the submission
   const [retried] = await Promise.all([
     page.waitForResponse(isBatchResponse),
     page.getByRole("button", { name: "Retry submission" }).click(),
   ]);
+
+  // Then the retry sends the same body and key and receives the original receipt
   expect(retried.status()).toBe(200);
   expect(committedReceipt?.replayed).toBe(false);
   expect(await retried.json()).toEqual({ ...committedReceipt, replayed: true });
@@ -202,7 +249,8 @@ test("retries an unchanged batch with the same key after its committed receipt i
   await expect(page.getByRole("heading", { name: "Batch already accepted" })).toBeVisible();
 });
 
-test("submits a manual claim and finds it with combined history filters", async ({ page }) => {
+test("a manually entered claim appears when all history filters match", async ({ page }) => {
+  // Given a claim entered through the manual form
   const input = syntheticClaim("manual", "AVIVA");
   await page.goto("/");
   await page.getByRole("tab", { name: "Submit batch" }).click();
@@ -220,12 +268,16 @@ test("submits a manual claim and finds it with combined history filters", async 
   await form.getByLabel("Document text").fill(input.document_text);
   await previewBatch(page);
 
+  // When the reviewer submits the preview
   const submitted = await submitPreview(page);
+
+  // Then the API stores the entered data
   expect(submitted.status()).toBe(201);
   expect(submitted.request().postDataJSON()).toEqual({ claims: [input] });
   const receipt: BatchReceipt = await submitted.json();
   await expect(page.getByRole("heading", { name: "Batch submitted" })).toBeVisible();
 
+  // When the reviewer applies filters with the wrong provider
   await page.getByRole("tab", { name: "Claims", exact: true }).click();
   const filters = page.getByRole("form", { name: "Filter claims" });
   await filters.getByLabel("Provider").selectOption("AXA");
@@ -235,10 +287,15 @@ test("submits a manual claim and finds it with combined history filters", async 
   await filters.getByLabel("Submitted from").fill(date);
   await filters.getByLabel("Submitted through").fill(date);
   await filters.getByRole("button", { name: "Apply filters" }).click();
+
+  // Then no claim matches
   await expect(page.getByText("No claims match these filters")).toBeVisible();
 
+  // When the reviewer corrects the provider
   await filters.getByLabel("Provider").selectOption(input.provider_code);
   await filters.getByRole("button", { name: "Apply filters" }).click();
+
+  // Then only the newly submitted claim matches
   const results = page.getByRole("table", { name: "Claims" });
   await expect(results.getByRole("rowheader")).toHaveCount(1);
   await expect(results.getByRole("button", { name: input.external_claim_id })).toBeVisible();

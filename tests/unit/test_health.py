@@ -26,15 +26,18 @@ class UnavailablePostgres:
 
 
 async def test_live_and_unready_when_postgres_is_unavailable() -> None:
+    # Given an API with an unavailable database.
     app = create_app(Settings(app_env="local", database_url=DATABASE_URL))
     app.dependency_overrides[get_postgres] = UnavailablePostgres
 
+    # When both health endpoints are called.
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         live = await client.get("/api/v1/health/live")
         ready = await client.get("/api/v1/health/ready")
 
+    # Then liveness succeeds and readiness fails.
     assert live.status_code == 200
     assert live.json() == {"status": "ok"}
     assert ready.status_code == 503
@@ -56,7 +59,7 @@ async def test_live_and_unready_when_postgres_is_unavailable() -> None:
         ("production", f'["{UI_ORIGIN}"]', OTHER_ORIGIN, 400, None),
     ],
 )
-async def test_cors_preflight(
+async def test_cors_preflight_applies_the_environment_origin_policy(
     monkeypatch: pytest.MonkeyPatch,
     environment: AppEnvironment,
     cors_origins: str,
@@ -64,11 +67,13 @@ async def test_cors_preflight(
     expected_status: int,
     allowed_origin: str | None,
 ) -> None:
+    # Given an environment and its CORS allowlist.
     monkeypatch.setenv("CORS_ORIGINS", cors_origins)
     settings = Settings(app_env=environment, database_url=DATABASE_URL)
     app = create_app(settings)
     scheme = "https" if settings.requires_https else "http"
 
+    # When a browser preflights a health request.
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url=f"{scheme}://test"
     ) as client:
@@ -77,14 +82,16 @@ async def test_cors_preflight(
             headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
         )
 
+    # Then the status and allowed origin reflect the configured policy.
     assert response.status_code == expected_status
     assert response.headers.get("Access-Control-Allow-Origin") == allowed_origin
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
-async def test_http_is_rejected_before_body_and_cors_preflight(
+async def test_https_enforcement_rejects_http_before_reading_the_body_or_applying_cors(
     monkeypatch: pytest.MonkeyPatch, environment: AppEnvironment
 ) -> None:
+    # Given a deployed API that requires HTTPS and allows the browser origin.
     monkeypatch.setenv("CORS_ORIGINS", f'["{UI_ORIGIN}"]')
     app = create_app(Settings(app_env=environment, database_url=DATABASE_URL))
 
@@ -92,6 +99,7 @@ async def test_http_is_rejected_before_body_and_cors_preflight(
         pytest.fail("HTTPS enforcement read the HTTP request body")
         yield b"{}"
 
+    # When the client sends HTTP requests and an HTTPS health check.
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -110,6 +118,7 @@ async def test_http_is_rejected_before_body_and_cors_preflight(
         )
         live = await client.get("https://test/api/v1/health/live")
 
+    # Then only the HTTPS request passes the transport check.
     for rejected in (submit, preflight):
         assert rejected.status_code == 403
         assert rejected.json()["code"] == "HTTPS_REQUIRED"
@@ -119,14 +128,17 @@ async def test_http_is_rejected_before_body_and_cors_preflight(
     assert live.status_code == 200
 
 
-async def test_cors_allows_request_telemetry_headers(
+async def test_cors_allows_trace_headers_and_exposes_the_request_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Given a browser origin allowed by the API.
     origin = UI_ORIGIN
     monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
     app = create_app(Settings(app_env="test", database_url=DATABASE_URL))
     path = "/api/v1/health/live"
     parent = "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01"
+
+    # When the browser preflights and sends a request with telemetry headers.
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -148,6 +160,7 @@ async def test_cors_allows_request_telemetry_headers(
             },
         )
 
+    # Then the browser can send trace headers and read the request ID.
     assert preflight.status_code == 200
     assert preflight.headers["Access-Control-Allow-Origin"] == origin
     allowed = preflight.headers["Access-Control-Allow-Headers"].lower()

@@ -34,17 +34,26 @@ function start(batch = prepare()): SubmissionState {
 }
 
 describe("batch preparation", () => {
-  it("uses the parsed preview while retaining the original JSON, including number spelling", () => {
+  it("normalizes the preview while preserving the original JSON body", () => {
+    // Given JSON with custom formatting and a decimal amount token
     const raw = JSON.stringify({ claims: [claim] }, null, 2).replace(": 100,", ": 100.0,") + "\n";
+
+    // When the batch is prepared
     const { body, data } = prepare(raw);
+
+    // Then the preview is normalized and the submission body is unchanged
     expect(body).toBe(raw);
     expect(data.claims[0]).toMatchObject({ provider_code: "AXA", external_claim_id: "00017" });
   });
 
-  it("reports strict JSON field issues at the original positions", () => {
-    const result = prepareBatch("json", [], JSON.stringify({
-      claims: [claim, { ...claim, document_text: "", status: "in_progress" }],
-    }));
+  it("reports invalid JSON fields at their original claim index", () => {
+    // Given a second claim with a blank document and a server-managed field
+    const body = JSON.stringify({ claims: [claim, { ...claim, document_text: "", status: "in_progress" }] });
+
+    // When the batch is prepared
+    const result = prepareBatch("json", [], body);
+
+    // Then both errors identify the second claim
     expect(result).toMatchObject({
       feedback: {
         errors: expect.arrayContaining([
@@ -56,19 +65,31 @@ describe("batch preparation", () => {
   });
 
   it("rejects malformed or oversized raw input before preview", () => {
-    expect(prepareBatch("json", [], "{ invalid")).toEqual({
+    // Given malformed JSON and a multibyte body above the byte limit
+    const large = "é".repeat(5 * 1024 * 1024 + 1);
+
+    // When each batch is prepared
+    const malformed = prepareBatch("json", [], "{ invalid");
+    const oversized = prepareBatch("json", [], large);
+
+    // Then validation returns distinct errors before preview
+    expect(malformed).toEqual({
       feedback: { message: "Enter valid JSON to preview the batch.", errors: [] },
     });
-    const large = "é".repeat(5 * 1024 * 1024 + 1);
-    expect(prepareBatch("json", [], large)).toMatchObject({
+    expect(oversized).toMatchObject({
       feedback: { message: expect.stringContaining("10 MiB") },
     });
   });
 
-  it("converts manual local receipt time to UTC and accepts only integer entry", () => {
+  it("converts manual receipt times to UTC and rejects decimal amounts", () => {
+    // Given a manually entered claim with a local timestamp and a padded integer
     const row = emptyManualRow("1");
     row.claim = { ...claim, received_at: "2025-12-01T10:00:00", claimed_amount_minor_units: "0100" };
+
+    // When the row is prepared
     const result = prepareBatch("manual", [row], "");
+
+    // Then the preview contains the UTC timestamp and normalized amount
     expect(result).toMatchObject({
       batch: {
         data: {
@@ -81,8 +102,12 @@ describe("batch preparation", () => {
       },
     });
 
+    // When the amount uses a decimal token
     row.claim.claimed_amount_minor_units = "100.0";
-    expect(prepareBatch("manual", [row], "")).toMatchObject({
+    const invalid = prepareBatch("manual", [row], "");
+
+    // Then validation identifies the amount field
+    expect(invalid).toMatchObject({
       feedback: { errors: [expect.objectContaining({ field: "claimed_amount_minor_units" })] },
     });
   });
@@ -93,43 +118,75 @@ describe("submission transitions", () => {
     new TypeError("fetch failed"),
     new ApiError(503, "DATABASE_UNAVAILABLE", "Unavailable", [], null),
     new ApiProtocolError(201, "unexpected-receipt"),
-  ])("holds the original attempt across an uncertain outcome (%s)", (error) => {
+  ])("retries an uncertain submission with the original attempt (%s)", (error) => {
+    // Given an in-flight batch submission
     const submitting = start();
+
+    // When the failure leaves the outcome uncertain
     const uncertain = submissionReducer(submitting, { type: "failure", error });
+
+    // Then editing stays locked and retry keeps the original attempt
     expect(uncertain.phase).toBe("uncertain");
     expect(submissionReducer(uncertain, { type: "edit" })).toBe(uncertain);
     expect(submissionReducer(uncertain, { type: "start", key: updatedKey })).toEqual(submitting);
   });
 
   it("requires confirmation to discard an uncertain attempt", () => {
+    // Given an uncertain submission
     const uncertain = submissionReducer(start(), { type: "failure", error: new TypeError("fetch failed") });
+
+    // When the reviewer opens discard confirmation
     const confirming = submissionReducer(uncertain, { type: "confirmDiscard", show: true });
+
+    // Then retry stays locked and confirming discard returns to editing
     expect(submissionReducer(confirming, { type: "start", key: updatedKey })).toBe(confirming);
     expect(submissionReducer(confirming, { type: "edit" })).toEqual({ phase: "editing" });
   });
 
   it("preserves duplicate feedback and allows a corrected draft with a fresh key", () => {
+    // Given a duplicate error for the first claim
     const errors = [{ code: "CLAIM_ALREADY_EXISTS", message: "A claim with this key already exists.", claim_index: 0, field: "external_claim_id" }];
     const duplicate = new ApiError(409, "DUPLICATE_CLAIMS", "Duplicate claims", errors, "req-1");
+
+    // When the submission fails with that error
     const rejected = submissionReducer(start(), { type: "failure", error: duplicate });
+
+    // Then the preview shows the feedback and blocks resubmission
     expect(rejected).toMatchObject({ phase: "preview", feedback: { errors, requestId: "req-1" } });
     expect(submissionReducer(rejected, { type: "start", key: updatedKey })).toBe(rejected);
 
+    // When the reviewer returns to editing
     const draft = submissionReducer(rejected, { type: "edit", preserveFeedback: true });
+
+    // Then the editor still shows the duplicate feedback
     expect(draft).toMatchObject({ phase: "editing", feedback: { errors } });
+
+    // When the reviewer corrects the claim and prepares a fresh batch
     const result = prepareBatch("json", [], JSON.stringify({ claims: [{ ...claim, external_claim_id: "00018" }] }));
     const preview = submissionReducer(draft, { type: "prepare", result });
+
+    // Then the corrected draft can be submitted with a fresh key
     expect(submissionReducer(preview, { type: "start", key: updatedKey })).toMatchObject({
       phase: "submitting",
       attempt: { key: updatedKey, data: { claims: [{ external_claim_id: "00018" }] } },
     });
   });
 
-  it("ignores double submit and unlocks after a valid replay receipt", () => {
+  it("ignores a second submit while pending and unlocks on replay success", () => {
+    // Given a pending submission
     const pending = start();
-    expect(submissionReducer(pending, { type: "start", key: updatedKey })).toBe(pending);
+
+    // When a second submission starts
+    const duplicate = submissionReducer(pending, { type: "start", key: updatedKey });
+
+    // Then the original pending attempt stays in place
+    expect(duplicate).toBe(pending);
+
+    // When the API returns a valid replay receipt
     const receipt: BatchReceipt = { batch_id: key, claim_count: 1, submitted_at: claim.received_at, replayed: true };
     const success = submissionReducer(pending, { type: "success", receipt });
+
+    // Then the submission succeeds and editing is available again
     expect(success).toEqual({ phase: "success", receipt });
     expect(submissionReducer(success, { type: "edit" })).toMatchObject({ phase: "editing" });
   });

@@ -23,8 +23,14 @@ const claim: ClaimListItem = {
 describe("claim inspector", () => {
   const onClose = () => undefined;
 
-  it("shows claim metadata with document loading opt-in and original batch navigation", () => {
-    const markup = renderToStaticMarkup(<Inspector target={{ kind: "claim", claim }} onClose={onClose} />);
+  it("shows claim metadata and links to the document and original batch", () => {
+    // Given a stored claim
+    const target = { kind: "claim", claim } as const;
+
+    // When the claim inspector opens
+    const markup = renderToStaticMarkup(<Inspector target={target} onClose={onClose} />);
+
+    // Then metadata is visible and the document stays collapsed
     for (const value of ["Claim details", claim.external_claim_id, claim.policy_number, "In progress", claim.batch_id]) {
       expect(markup).toContain(value);
     }
@@ -34,13 +40,19 @@ describe("claim inspector", () => {
     expect(markup).not.toContain("<pre>");
   });
 
-  it("shows a loading state while looking up a duplicate or submitted batch", () => {
-    const existing = renderToStaticMarkup(<Inspector onClose={onClose}
-      target={{ kind: "existing", providerCode: claim.provider_code, externalClaimId: claim.external_claim_id }} />);
-    const batch = renderToStaticMarkup(<Inspector onClose={onClose}
-      target={{ kind: "batch", batchId: claim.batch_id }} />);
-    expect(existing).toContain("Loading claim…");
-    expect(batch).toContain("Loading submitted batch…");
+  it.each([
+    {
+      target: { kind: "existing", providerCode: claim.provider_code, externalClaimId: claim.external_claim_id },
+      label: "Loading claim…",
+    },
+    { target: { kind: "batch", batchId: claim.batch_id }, label: "Loading submitted batch…" },
+  ] as const)("shows $label during a $target.kind lookup", ({ target, label }) => {
+    // Given a lookup target without loaded data
+    // When its inspector opens
+    const markup = renderToStaticMarkup(<Inspector onClose={onClose} target={target} />);
+
+    // Then it shows the loading state for that target
+    expect(markup).toContain(label);
   });
 });
 
@@ -49,5 +61,10 @@ it.each([
   ["USD", Number.MAX_SAFE_INTEGER, /^USD\s90,071,992,547,409\.91$/],
   ["KWD", Number.MAX_SAFE_INTEGER, /^KWD\s9,007,199,254,740\.991$/],
 ] as const)("formats %s without rounding minor units", (currency, amount, expected) => {
-  expect(formatAmount(amount, currency, "en-US")).toMatch(expected);
+  // Given the supplied currency and amount in minor units
+  // When the amount is formatted for en-US
+  const formatted = formatAmount(amount, currency, "en-US");
+
+  // Then every minor unit is represented exactly
+  expect(formatted).toMatch(expected);
 });
