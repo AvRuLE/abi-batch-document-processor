@@ -68,13 +68,17 @@ async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ApiFixture]:
 
 
 @pytest.mark.parametrize(("replayed", "status"), [(False, 201), (True, 200)])
-async def test_batch_receipt_and_normalized_input(
+async def test_batch_submission_normalizes_claims_and_returns_a_receipt(
     api: ApiFixture, replayed: bool, status: int
 ) -> None:
+    # Given ingestion returns a fresh or replayed receipt.
     client, ingest, postgres = api
     ingest.return_value = BatchReceipt(BATCH_ID, 1, SUBMITTED_AT, replayed)
+
+    # When a valid batch is submitted.
     response = await client.post(PATH, json=VALID_BODY, headers=HEADERS)
 
+    # Then the response and ingestion input match the batch contract.
     assert response.status_code == status
     assert response.json() == {
         "batch_id": str(BATCH_ID),
@@ -134,7 +138,7 @@ class UnregisteredBatchConflict(BatchError):
         (RuntimeError("sensitive exception"), 500, "INTERNAL_ERROR", False),
     ],
 )
-async def test_error_mapping_and_redaction(
+async def test_ingestion_failures_return_safe_errors_and_logs(
     api: ApiFixture,
     caplog: pytest.LogCaptureFixture,
     exception: Exception,
@@ -142,11 +146,15 @@ async def test_error_mapping_and_redaction(
     code: str,
     has_issue: bool,
 ) -> None:
+    # Given ingestion raises a business or unexpected error.
     client, ingest, _ = api
     ingest.side_effect = exception
+
+    # When the client submits a valid batch.
     with caplog.at_level(logging.ERROR):
         response = await client.post(PATH, json=VALID_BODY, headers=HEADERS)
 
+    # Then the response maps the error and sensitive values stay out of logs.
     assert response.status_code == status
     assert response.json()["code"] == code
     if isinstance(exception, BatchError):
@@ -163,11 +171,18 @@ async def test_error_mapping_and_redaction(
 
 
 @pytest.mark.parametrize("body", [b"", b'{"claims": ["private document"', b"\xff"])
-async def test_malformed_json_is_400(api: ApiFixture, body: bytes) -> None:
+async def test_malformed_json_returns_bad_request_before_ingestion(
+    api: ApiFixture, body: bytes
+) -> None:
+    # Given an empty or malformed JSON body.
     client, ingest, _ = api
+
+    # When the client submits it.
     response = await client.post(
         PATH, content=body, headers={**HEADERS, "Content-Type": "application/json"}
     )
+
+    # Then the API returns a safe 400 without attempting ingestion.
     assert response.status_code == 400
     assert response.json()["code"] == "MALFORMED_JSON"
     assert response.json()["errors"] == []
@@ -175,13 +190,20 @@ async def test_malformed_json_is_400(api: ApiFixture, body: bytes) -> None:
     ingest.assert_not_awaited()
 
 
-async def test_non_json_content_type_is_415(api: ApiFixture) -> None:
+async def test_non_json_submission_returns_unsupported_media_type(
+    api: ApiFixture,
+) -> None:
+    # Given a batch body with a plain-text media type.
     client, ingest, _ = api
+
+    # When the client submits it.
     response = await client.post(
         PATH,
         content=b"private document",
         headers={**HEADERS, "Content-Type": "text/plain"},
     )
+
+    # Then the API rejects the media type before ingestion.
     assert response.status_code == 415
     assert response.json()["code"] == "UNSUPPORTED_MEDIA_TYPE"
     assert response.headers["Cache-Control"] == "no-store"
@@ -190,13 +212,17 @@ async def test_non_json_content_type_is_415(api: ApiFixture) -> None:
 
 
 @pytest.mark.parametrize("key", [None, "sensitive-invalid-key"])
-async def test_idempotency_key_is_required_and_redacted(
+async def test_missing_or_invalid_idempotency_keys_are_rejected_without_echoing_them(
     api: ApiFixture, key: str | None
 ) -> None:
+    # Given a missing or invalid idempotency key.
     client, ingest, _ = api
     headers = {"Idempotency-Key": key} if key else {}
+
+    # When the client submits a valid batch body.
     response = await client.post(PATH, json=VALID_BODY, headers=headers)
 
+    # Then validation identifies the header without revealing its value.
     assert response.status_code == 422
     assert response.json()["errors"][0]["field"] == "Idempotency-Key"
     assert "sensitive-invalid-key" not in response.text
@@ -206,6 +232,7 @@ async def test_idempotency_key_is_required_and_redacted(
 async def test_schema_errors_report_safe_fields_and_claim_indices(
     api: ApiFixture,
 ) -> None:
+    # Given a claim with invalid values and an unknown field.
     client, ingest, _ = api
     claim = {
         **VALID_BODY["claims"][0],
@@ -213,7 +240,11 @@ async def test_schema_errors_report_safe_fields_and_claim_indices(
         "claimed_amount_minor_units": "123",
         "private document": "another sensitive value",
     }
+
+    # When the client submits it.
     response = await client.post(PATH, json={"claims": [claim]}, headers=HEADERS)
+
+    # Then validation reports the safe field names and original claim index.
     assert response.status_code == 422
     error = response.json()
     assert error["code"] == "VALIDATION_ERROR"
@@ -229,8 +260,13 @@ async def test_schema_errors_report_safe_fields_and_claim_indices(
     ingest.assert_not_awaited()
 
 
-async def test_schema_errors_identify_server_managed_fields(api: ApiFixture) -> None:
+async def test_server_managed_fields_are_reported_with_removal_instructions(
+    api: ApiFixture,
+) -> None:
+    # Given a payload containing fields owned by the server.
     client, ingest, _ = api
+
+    # When the client submits it.
     response = await client.post(
         PATH,
         json={
@@ -239,6 +275,8 @@ async def test_schema_errors_identify_server_managed_fields(api: ApiFixture) -> 
         },
         headers=HEADERS,
     )
+
+    # Then validation identifies the fields and tells the caller to remove them.
     assert response.status_code == 422
     assert response.json()["errors"] == [
         {
@@ -257,15 +295,17 @@ async def test_schema_errors_identify_server_managed_fields(api: ApiFixture) -> 
     ingest.assert_not_awaited()
 
 
-async def test_large_content_length_is_rejected_without_reading_the_body(
+async def test_oversized_content_length_is_rejected_before_body_reads(
     api: ApiFixture,
 ) -> None:
+    # Given a stream that fails if the API reads it.
     client, ingest, _ = api
 
     async def stream() -> AsyncIterator[bytes]:
         pytest.fail("The server read the body despite the over-limit Content-Length.")
         yield b""
 
+    # When a submission declares an oversized Content-Length.
     response = await client.post(
         PATH,
         headers={
@@ -276,6 +316,7 @@ async def test_large_content_length_is_rejected_without_reading_the_body(
         content=stream(),
     )
 
+    # Then the API rejects it without reading the stream.
     assert response.status_code == 413
     assert response.json()["code"] == "PAYLOAD_TOO_LARGE"
     assert response.headers["Cache-Control"] == "no-store"
@@ -285,9 +326,10 @@ async def test_large_content_length_is_rejected_without_reading_the_body(
 
 @pytest.mark.parametrize("extra_bytes", [0, 1])
 @pytest.mark.parametrize("content_length", [None, "1"])
-async def test_limit_counts_streamed_bytes(
+async def test_batch_size_limit_counts_streamed_bytes_not_the_header(
     api: ApiFixture, extra_bytes: int, content_length: str | None
 ) -> None:
+    # Given a stream at or just above the byte limit.
     client, ingest, _ = api
 
     async def stream() -> AsyncIterator[bytes]:
@@ -299,8 +341,11 @@ async def test_limit_counts_streamed_bytes(
     headers = {**HEADERS, "Content-Type": "application/json; charset=utf-8"}
     if content_length is not None:
         headers["Content-Length"] = content_length
+
+    # When a submission streams it with a missing or understated Content-Length.
     response = await client.post(PATH, headers=headers, content=stream())
 
+    # Then validation uses the number of bytes actually received.
     assert response.request.headers.get("Content-Length") == content_length
     # At the limit the JSON reaches schema validation. Over the limit it would
     # fail decoding, so the 413 also proves the byte guard ran before parsing.
@@ -312,7 +357,10 @@ async def test_limit_counts_streamed_bytes(
     ingest.assert_not_awaited()
 
 
-async def test_batch_cors_preflight(api: ApiFixture) -> None:
+async def test_batch_cors_preflight_allows_local_browser_submissions(
+    api: ApiFixture,
+) -> None:
+    # When a browser preflights a local batch POST.
     response = await api.client.options(
         PATH,
         headers={
@@ -321,6 +369,8 @@ async def test_batch_cors_preflight(api: ApiFixture) -> None:
             "Access-Control-Request-Headers": "content-type,idempotency-key",
         },
     )
+
+    # Then the API allows the cross-origin request.
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == "*"
 
@@ -333,8 +383,13 @@ def batch_operation() -> dict[str, Any]:
 
 
 def test_openapi_requires_idempotency_key(batch_operation: dict[str, Any]) -> None:
+    # Given the OpenAPI definition for batch creation.
     parameters = batch_operation["parameters"]
+
+    # When the idempotency header is inspected.
     key = next(param for param in parameters if param["name"] == "Idempotency-Key")
+
+    # Then the header is documented as a required UUID.
     assert key["required"]
     assert key["schema"]["format"] == "uuid"
 
@@ -353,9 +408,14 @@ def test_openapi_requires_idempotency_key(batch_operation: dict[str, Any]) -> No
         ("503", "ErrorResponse"),
     ],
 )
-def test_openapi_batch_response(
+def test_openapi_documents_the_response_schema_for_each_batch_status(
     batch_operation: dict[str, Any], status: str, model: str
 ) -> None:
+    # Given the OpenAPI definition for batch creation.
     response = batch_operation["responses"][status]
+
+    # When a status response is inspected.
     schema = response["content"]["application/json"]["schema"]
+
+    # Then its body references the expected schema.
     assert schema["$ref"] == f"#/components/schemas/{model}"

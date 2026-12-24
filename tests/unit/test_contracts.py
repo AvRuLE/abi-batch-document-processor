@@ -40,7 +40,10 @@ def claim(**fields: object) -> dict[str, object]:
 
 
 def test_normalization_preserves_identifiers_and_document_formatting() -> None:
+    # Given padded claim fields and a document with significant whitespace.
     document = "  Notes\n\tAdditional line\r\n"
+
+    # When the request is validated and converted to service input.
     request = BatchRequest.model_validate(
         {
             "claims": [
@@ -56,6 +59,8 @@ def test_normalization_preserves_identifiers_and_document_formatting() -> None:
         }
     )
     (normalized,) = request.to_input().claims
+
+    # Then normalization preserves case-sensitive identifiers and document formatting.
     assert normalized.provider_code is ProviderCode.AXA
     assert normalized.external_claim_id == "000a-1"
     assert normalized.policy_number == "000A-2"
@@ -94,25 +99,37 @@ def test_normalization_preserves_identifiers_and_document_formatting() -> None:
         ("status", "in_progress", "extra_forbidden"),
     ],
 )
-def test_rejects_malformed_claim_fields(field: str, value: object, code: str) -> None:
+def test_claim_validation_reports_the_invalid_field_and_error_code(
+    field: str, value: object, code: str
+) -> None:
+    # Given a claim with one malformed field.
+    payload = {"claims": [claim(**{field: value})]}
+
+    # When the request is validated.
     with pytest.raises(ValidationError) as raised:
-        BatchRequest.model_validate({"claims": [claim(**{field: value})]})
+        BatchRequest.model_validate(payload)
+
+    # Then the error identifies the field and the violated rule.
     (error,) = raised.value.errors()
     assert error["loc"] == ("claims", 0, field)
     assert error["type"] == code
 
 
-def test_rejects_extra_batch_fields_and_reports_all_schema_issues() -> None:
+def test_claim_validation_reports_all_issues_at_their_input_paths() -> None:
+    # Given a batch with invalid and server-managed fields.
+    payload = {
+        "claims": [
+            claim(claim_type="vehicle", status="in_progress"),
+            claim(policy_number=" "),
+        ],
+        "batch_id": str(uuid4()),
+    }
+
+    # When the request is validated.
     with pytest.raises(ValidationError) as raised:
-        BatchRequest.model_validate(
-            {
-                "claims": [
-                    claim(claim_type="vehicle", status="in_progress"),
-                    claim(policy_number=" "),
-                ],
-                "batch_id": str(uuid4()),
-            }
-        )
+        BatchRequest.model_validate(payload)
+
+    # Then the errors retain the exact paths of all invalid fields.
     assert [error["loc"] for error in raised.value.errors()] == [
         ("claims", 0, "claim_type"),
         ("claims", 0, "status"),
@@ -122,16 +139,21 @@ def test_rejects_extra_batch_fields_and_reports_all_schema_issues() -> None:
 
 
 @pytest.mark.parametrize("count", [0, MAX_CLAIMS_PER_BATCH + 1])
-def test_rejects_batch_counts_outside_claim_limit(count: int) -> None:
+def test_batch_validation_rejects_empty_and_oversized_batches(count: int) -> None:
+    # Given a claim count outside the supported range.
+    # When the request is validated, then it is rejected.
     with pytest.raises(ValidationError):
         BatchRequest.model_validate({"claims": [claim()] * count})
 
 
 def test_json_schema_publishes_required_bounds_and_provider_codes() -> None:
+    # When the batch request JSON schema is generated.
     schema = BatchRequest.model_json_schema()
     claims_schema = schema["properties"]["claims"]
     claim_fields = schema["$defs"]["ClaimRequest"]["properties"]
     amount = claim_fields["claimed_amount_minor_units"]
+
+    # Then it documents the supported claim limits and formats.
     assert claims_schema["minItems"] == 1
     assert claims_schema["maxItems"] == MAX_CLAIMS_PER_BATCH
     assert amount["type"] == "integer"
@@ -141,7 +163,9 @@ def test_json_schema_publishes_required_bounds_and_provider_codes() -> None:
     assert schema["$defs"]["ProviderCode"]["enum"] == list(ProviderCode)
 
 
-def test_accepts_inclusive_limits_in_unicode_code_points() -> None:
+def test_claim_validation_accepts_inclusive_limits_in_unicode_code_points() -> None:
+    # Given a batch at the supported limits with multibyte text.
+    # When schema and business validation run.
     request = BatchRequest.model_validate(
         {
             "claims": [
@@ -160,12 +184,15 @@ def test_accepts_inclusive_limits_in_unicode_code_points() -> None:
     )
     batch = request.to_input()
     validate_batch(batch, now=NOW)
+
+    # Then the batch and text lengths can reach their limits.
     assert len(batch.claims) == MAX_CLAIMS_PER_BATCH
     assert len(batch.claims[0].external_claim_id) == MAX_IDENTIFIER_LENGTH
     assert len(batch.claims[0].document_text) == MAX_DOCUMENT_LENGTH
 
 
-def test_reports_business_issues_at_original_claim_indices() -> None:
+def test_business_validation_reports_duplicate_and_future_claim_indices() -> None:
+    # Given a normalized duplicate and a receipt just beyond the allowed clock skew.
     latest_receipt = NOW + timedelta(minutes=5)
     just_after_cutoff = latest_receipt + timedelta(microseconds=1)
     batch = BatchRequest.model_validate(
@@ -184,8 +211,12 @@ def test_reports_business_issues_at_original_claim_indices() -> None:
             ]
         }
     ).to_input()
+
+    # When business validation runs.
     with pytest.raises(BatchValidationError) as raised:
         validate_batch(batch, now=NOW)
+
+    # Then the issues point to the original claim indices.
     assert [
         (issue.code, issue.claim_index, issue.field) for issue in raised.value.issues
     ] == [
@@ -195,7 +226,8 @@ def test_reports_business_issues_at_original_claim_indices() -> None:
     ]
 
 
-def test_fingerprint_ignores_order_format_and_normalized_differences() -> None:
+def test_equivalent_claims_have_the_same_fingerprint_despite_order_and_format() -> None:
+    # Given equivalent batches with different order and formatting.
     first = claim(provider_code="AXA", external_claim_id="01")
     second = claim(provider_code="AIG", external_claim_id="01", document_text="🌍\n")
     equivalent_first = {
@@ -210,10 +242,15 @@ def test_fingerprint_ignores_order_format_and_normalized_differences() -> None:
         json.dumps({"claims": [second, equivalent_first]}, indent=4, sort_keys=True)
     ).to_input()
 
+    # When both batches are fingerprinted.
+    original_fingerprint = fingerprint_batch(original)
+    imported_fingerprint = fingerprint_batch(imported)
+
+    # Then the fingerprints match and the claims retain their input order.
     assert original.claims[0].provider_code is ProviderCode.AXA
     assert imported.claims[0].provider_code is ProviderCode.AIG
-    assert fingerprint_batch(original) == fingerprint_batch(imported)
-    assert len(fingerprint_batch(original)) == 32
+    assert original_fingerprint == imported_fingerprint
+    assert len(original_fingerprint) == 32
 
 
 @pytest.mark.parametrize(
@@ -231,17 +268,30 @@ def test_fingerprint_ignores_order_format_and_normalized_differences() -> None:
     ],
 )
 def test_fingerprint_changes_with_claim_content(changes: dict[str, object]) -> None:
+    # Given two normalized batches that differ in one field.
     original = BatchRequest.model_validate({"claims": [claim()]}).to_input()
     changed = BatchRequest.model_validate({"claims": [claim(**changes)]}).to_input()
-    assert fingerprint_batch(original) != fingerprint_batch(changed)
+
+    # When both batches are fingerprinted.
+    original_fingerprint = fingerprint_batch(original)
+    changed_fingerprint = fingerprint_batch(changed)
+
+    # Then changing one field changes the fingerprint.
+    assert original_fingerprint != changed_fingerprint
 
 
 def test_receipt_serializes_as_utc_without_claim_data() -> None:
+    # Given a batch receipt with a UTC submission time.
     batch_id = uuid4()
     receipt = BatchReceipt(
         batch_id=batch_id, claim_count=1, submitted_at=NOW, replayed=False
     )
-    assert BatchReceiptResponse.model_validate(receipt).model_dump(mode="json") == {
+
+    # When the receipt is serialized.
+    response = BatchReceiptResponse.model_validate(receipt).model_dump(mode="json")
+
+    # Then it contains the UTC timestamp and receipt metadata.
+    assert response == {
         "batch_id": str(batch_id),
         "claim_count": 1,
         "submitted_at": "2026-12-23T12:00:00Z",

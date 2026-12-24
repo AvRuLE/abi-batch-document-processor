@@ -92,21 +92,26 @@ async def competing_submissions(
     return [task.result() for task in pending]
 
 
-async def test_conflicts_roll_back_all_claims_and_release_the_key(
+async def test_duplicate_claims_roll_back_the_batch_and_release_its_key(
     migrated_app: FastAPI,
 ) -> None:
+    # Given two stored claims and a batch that contains copies of both.
     postgres: Postgres = migrated_app.state.postgres
     existing_key, failed_key = uuid4(), uuid4()
     existing = (claim("old-2", ProviderCode.AVIVA), claim("old-1"))
     await ingest_batch(postgres, BatchInput(existing), existing_key)
     candidate = claim("new")
     other_provider = claim("old-1", ProviderCode.ZURICH)
+
+    # When the batch is submitted.
     with pytest.raises(DuplicateClaimsError) as conflict:
         await ingest_batch(
             postgres,
             BatchInput((existing[0], candidate, other_provider, existing[1])),
             failed_key,
         )
+
+    # Then both duplicates are identified and no new claims are stored.
     assert [
         (issue.claim_index, issue.code, issue.field) for issue in conflict.value.issues
     ] == [
@@ -118,9 +123,12 @@ async def test_conflicts_roll_back_all_claims_and_release_the_key(
         {item.key for item in existing},
     )
 
+    # When the reviewer resubmits the corrected batch with the same key.
     receipt = await ingest_batch(
         postgres, BatchInput((candidate, other_provider)), failed_key
     )
+
+    # Then both new claims are stored under that key.
     assert receipt.claim_count == 2
     assert not receipt.replayed
     assert await persisted(postgres) == (
@@ -129,15 +137,20 @@ async def test_conflicts_roll_back_all_claims_and_release_the_key(
     )
 
 
-async def test_concurrent_equivalent_replay_uses_original_receipt(
+async def test_concurrent_equivalent_batches_share_one_receipt(
     migrated_app: FastAPI,
 ) -> None:
+    # Given the same claims in reverse order under one idempotency key.
     postgres: Postgres = migrated_app.state.postgres
     key = uuid4()
     input_claims = (claim("002"), claim("001"))
+
+    # When both batches are submitted concurrently.
     results = await competing_submissions(
         postgres, (BatchInput(input_claims), key), (BatchInput(input_claims[::-1]), key)
     )
+
+    # Then one batch is stored and the other submission replays its receipt.
     receipts = [result for result in results if isinstance(result, BatchReceipt)]
     assert sorted(receipt.replayed for receipt in receipts) == [False, True]
     assert receipts[0].batch_id == receipts[1].batch_id
@@ -146,16 +159,21 @@ async def test_concurrent_equivalent_replay_uses_original_receipt(
     assert await persisted(postgres) == ({key}, {item.key for item in input_claims})
 
 
-async def test_concurrent_changed_payload_conflicts_on_same_key(
+async def test_concurrent_batches_with_different_claims_cannot_reuse_a_key(
     migrated_app: FastAPI,
 ) -> None:
+    # Given different batches under one idempotency key.
     postgres: Postgres = migrated_app.state.postgres
     key = uuid4()
     shared = claim("shared")
     changed = replace(shared, document_text="  Changed document\n")
     unique_claim = claim("new")
     inputs = (BatchInput((shared,)), BatchInput((changed, unique_claim)))
+
+    # When both batches are submitted concurrently.
     results = await competing_submissions(postgres, (inputs[0], key), (inputs[1], key))
+
+    # Then the second writer gets a key conflict and only the winner is stored.
     winner = next(
         index
         for index, result in enumerate(results)
@@ -168,9 +186,10 @@ async def test_concurrent_changed_payload_conflicts_on_same_key(
     )
 
 
-async def test_concurrent_overlapping_batches_commit_only_the_winner(
+async def test_only_one_concurrent_batch_can_commit_overlapping_claims(
     migrated_app: FastAPI,
 ) -> None:
+    # Given two batches with distinct keys and overlapping claims.
     postgres: Postgres = migrated_app.state.postgres
     keys = (uuid4(), uuid4())
     shared = (claim("shared-1"), claim("shared-2"))
@@ -178,9 +197,13 @@ async def test_concurrent_overlapping_batches_commit_only_the_winner(
         BatchInput((shared[0], claim("left"), shared[1])),
         BatchInput((shared[1], claim("right"), shared[0])),
     )
+
+    # When both batches are submitted concurrently.
     results = await competing_submissions(
         postgres, (inputs[0], keys[0]), (inputs[1], keys[1])
     )
+
+    # Then one batch commits and the other reports both duplicates.
     winner = next(
         index
         for index, result in enumerate(results)
@@ -195,20 +218,29 @@ async def test_concurrent_overlapping_batches_commit_only_the_winner(
     )
 
 
-async def test_lock_timeout_rolls_back_batch_and_allows_retry(
+async def test_batch_can_retry_with_the_same_key_after_a_lock_timeout(
     migrated_app: FastAPI,
 ) -> None:
+    # Given a batch and an exclusive lock on the claims table.
     postgres: Postgres = migrated_app.state.postgres
     key = uuid4()
     item = claim("new")
     batch = BatchInput((item,))
     async with postgres.engine.begin() as blocker:
         await blocker.execute(text("LOCK TABLE claims IN ACCESS EXCLUSIVE MODE"))
+
+        # When the batch is submitted while the lock is held.
         with pytest.raises(DBAPIError) as unavailable:
             async with asyncio.timeout(5):
                 await ingest_batch(postgres, batch, key)
+
+        # Then the write times out without persisting the batch or claims.
         assert isinstance(unavailable.value.orig, LockNotAvailable)
     assert await persisted(postgres) == (set(), set())
+
+    # When the batch is resubmitted after the lock is released.
     receipt = await ingest_batch(postgres, batch, key)
+
+    # Then the retry creates the batch using the original key.
     assert not receipt.replayed
     assert await persisted(postgres) == ({key}, {item.key})

@@ -15,50 +15,85 @@ const claim = {
 
 describe("batch submission schema", () => {
   it("normalizes the provider and identifiers while preserving document formatting", () => {
-    const parsed = claimInputSchema.parse({
+    // Given a claim with padded fields and formatted document text
+    const input = {
       ...claim,
       provider_code: " allianz ",
       external_claim_id: " 000-A ",
       claimant_name: " Júlia ",
-    });
+    };
+
+    // When the claim is parsed
+    const parsed = claimInputSchema.parse(input);
+
+    // Then only the provider and padded fields are normalized
     expect(parsed).toEqual(claim);
   });
 
-  it("normalizes long padding using Python's whitespace rules", () => {
+  it("trims Python whitespace and preserves a byte order mark in an identifier", () => {
+    // Given identifiers padded with Unicode whitespace and control characters
     const padding = "\u00a0\u2003".repeat(limits.maxDocumentCodePoints / 2);
+
+    // When the claim is parsed
     const parsed = claimInputSchema.parse({
       ...claim,
       provider_code: `${padding}\u001callianz\u001f${padding}`,
       external_claim_id: `${padding}000-A${padding}`,
       policy_number: `${padding}\ufeff001-B${padding}`,
     });
+
+    // Then the whitespace is trimmed and the byte order mark remains
     expect(parsed).toEqual({ ...claim, policy_number: "\ufeff001-B" });
   });
 
   it("preserves a document at the limit with a long internal whitespace run", () => {
+    // Given document text at the Unicode code point limit
     const document_text = `😀${" ".repeat(limits.maxDocumentCodePoints - 2)}😀`;
-    expect(claimInputSchema.parse({ ...claim, document_text }).document_text).toBe(document_text);
+
+    // When the claim is parsed
+    const parsed = claimInputSchema.parse({ ...claim, document_text });
+
+    // Then internal whitespace is preserved
+    expect(parsed.document_text).toBe(document_text);
   });
 
   it("rejects blank documents with Python whitespace and accepts a byte order mark as content", () => {
+    // Given a whitespace-only document and a document containing a byte order mark
     const blank = "\u001c\u0085\u2003\n".repeat(limits.maxDocumentCodePoints / 4);
-    expect(claimInputSchema.safeParse({ ...claim, document_text: blank }).success).toBe(false);
-    expect(claimInputSchema.parse({ ...claim, document_text: "\ufeff" }).document_text).toBe("\ufeff");
+
+    // When the documents are parsed
+    const whitespace = claimInputSchema.safeParse({ ...claim, document_text: blank });
+    const byteOrderMark = claimInputSchema.parse({ ...claim, document_text: "\ufeff" });
+
+    // Then whitespace alone is invalid and a byte order mark counts as content
+    expect(whitespace.success).toBe(false);
+    expect(byteOrderMark.document_text).toBe("\ufeff");
   });
 
   it.each([
     { level: "batch", input: { claims: [claim], status: "in_progress" } },
     { level: "claim", input: { claims: [{ ...claim, status: "in_progress" }] } },
   ])("rejects server-managed status at the $level level", ({ input }) => {
-    expect(batchSubmissionSchema.safeParse(input).success).toBe(false);
+    // Given the supplied batch or claim includes a status
+    // When the submission is parsed
+    const result = batchSubmissionSchema.safeParse(input);
+
+    // Then the submission is rejected
+    expect(result.success).toBe(false);
   });
 
   it.each([
     { length: limits.maxDocumentCodePoints, valid: true },
     { length: limits.maxDocumentCodePoints + 1, valid: false },
-  ])("validates a document of $length Unicode code points", ({ length, valid }) => {
+  ])("checks the document length limit at $length Unicode code points", ({ length, valid }) => {
+    // Given a document with the specified Unicode length
     const input = { ...claim, document_text: "😀".repeat(length) };
-    expect(claimInputSchema.safeParse(input).success).toBe(valid);
+
+    // When the claim is parsed
+    const result = claimInputSchema.safeParse(input);
+
+    // Then documents at the limit are valid
+    expect(result.success).toBe(valid);
   });
 
   it.each([
@@ -66,12 +101,19 @@ describe("batch submission schema", () => {
     { count: 1, valid: true },
     { count: limits.maxClaims, valid: true },
     { count: limits.maxClaims + 1, valid: false },
-  ])("validates a batch of $count claims", ({ count, valid }) => {
+  ])("checks the batch size limit with $count claims", ({ count, valid }) => {
+    // Given a batch with the specified number of claims
     const claims = Array(count).fill(claim);
-    expect(batchSubmissionSchema.safeParse({ claims }).success).toBe(valid);
+
+    // When the batch is parsed
+    const result = batchSubmissionSchema.safeParse({ claims });
+
+    // Then only batch sizes within the supported range are valid
+    expect(result.success).toBe(valid);
   });
 
   it("rejects an oversized claims array before reading any element", () => {
+    // Given an oversized array that throws if its first item is read
     const claims = Array(100_000).fill(null);
     Object.defineProperty(claims, 0, {
       get() {
@@ -79,24 +121,40 @@ describe("batch submission schema", () => {
       },
     });
 
+    // When the batch is parsed
     const result = batchSubmissionSchema.safeParse({ claims });
+
+    // Then parsing returns a size error without reading any item
     expect(result.error?.issues).toEqual([
       expect.objectContaining({ code: "too_big", maximum: limits.maxClaims, path: ["claims"] }),
     ]);
   });
 
-  it("validates individual claims in an array of allowed length", () => {
-    const result = batchSubmissionSchema.safeParse({ claims: [claim, { ...claim, document_text: "" }] });
+  it("reports the invalid claim index and rejects objects used in place of arrays", () => {
+    // Given an array with a blank document on the second claim and an array-like object
+    const claims = [claim, { ...claim, document_text: "" }];
+    const arrayLike = { length: 1, 0: claim };
+
+    // When both inputs are parsed
+    const result = batchSubmissionSchema.safeParse({ claims });
+    const nonArray = batchSubmissionSchema.safeParse({ claims: arrayLike });
+
+    // Then the array reports the field path and the array-like object is rejected
     expect(result.error?.issues).toEqual([
       expect.objectContaining({ path: ["claims", 1, "document_text"] }),
     ]);
-    expect(batchSubmissionSchema.safeParse({ claims: { length: 1, 0: claim } }).success).toBe(false);
+    expect(nonArray.success).toBe(false);
   });
 
   it.each([0, -1, 1.5, "100", true, Number.MAX_SAFE_INTEGER + 1])(
     "rejects an invalid claimed amount %j",
     (claimed_amount_minor_units) => {
-      expect(claimInputSchema.safeParse({ ...claim, claimed_amount_minor_units }).success).toBe(false);
+      // Given the supplied invalid amount
+      // When the claim is parsed
+      const result = claimInputSchema.safeParse({ ...claim, claimed_amount_minor_units });
+
+      // Then the claim is rejected
+      expect(result.success).toBe(false);
     },
   );
 
@@ -107,14 +165,26 @@ describe("batch submission schema", () => {
     "2026-01-02T03:04:05.1234567Z",
     "2026-02-29T03:04:05Z",
   ])("rejects an invalid timestamp %s", (received_at) => {
-    expect(claimInputSchema.safeParse({ ...claim, received_at }).success).toBe(false);
+    // Given the supplied invalid timestamp
+    // When the claim is parsed
+    const result = claimInputSchema.safeParse({ ...claim, received_at });
+
+    // Then the claim is rejected
+    expect(result.success).toBe(false);
   });
 
   it("accepts explicit UTC offsets and the maximum safe amount", () => {
-    expect(claimInputSchema.safeParse({
+    // Given a claim at the numeric limit with an explicit UTC offset
+    const input = {
       ...claim,
       received_at: "2026-01-02T03:04:05.1234560+00:00",
       claimed_amount_minor_units: Number.MAX_SAFE_INTEGER,
-    }).success).toBe(true);
+    };
+
+    // When the claim is parsed
+    const result = claimInputSchema.safeParse(input);
+
+    // Then the claim is valid
+    expect(result.success).toBe(true);
   });
 });

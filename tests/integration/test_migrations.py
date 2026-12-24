@@ -30,9 +30,16 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
             engine.dispose()
 
 
-def test_upgrade_head_and_repeat_preserve_data(engine: Engine) -> None:
+def test_upgrading_a_second_time_preserves_stored_claims_and_batches(
+    engine: Engine,
+) -> None:
+    # Given an empty database.
     config = Config(ROOT / "alembic.ini")
+
+    # When the migrations are applied.
     command.upgrade(config, "head")
+
+    # Then the new tables accept batches and claims with generated defaults.
     assert set(inspect(engine).get_table_names()) == {
         "alembic_version",
         "batches",
@@ -67,9 +74,11 @@ def test_upgrade_head_and_repeat_preserve_data(engine: Engine) -> None:
         assert claim_created_at.tzinfo is not None
         assert status == "in_progress"
 
+    # When the migrations are applied again.
     command.upgrade(config, "head")
     command.check(config)
 
+    # Then the existing batch and claim remain.
     with engine.connect() as connection:
         assert (
             connection.scalar(batches.select().with_only_columns(batches.c.id))
@@ -81,19 +90,28 @@ def test_upgrade_head_and_repeat_preserve_data(engine: Engine) -> None:
         )
 
 
-def test_failed_upgrade_rolls_back_and_can_retry(engine: Engine) -> None:
+def test_failed_upgrade_leaves_no_partial_schema_and_can_be_retried(
+    engine: Engine,
+) -> None:
+    # Given an existing table that conflicts with the migration.
     with engine.begin() as connection:
         connection.execute(text("CREATE TABLE claims (migration_probe integer)"))
 
+    # When the migrations are applied.
     config = Config(ROOT / "alembic.ini")
     with pytest.raises(ProgrammingError, match="already exists"):
         command.upgrade(config, "head")
+
+    # Then only the preexisting table remains.
     assert inspect(engine).get_table_names() == ["claims"]
 
+    # When the table is removed and the migrations are retried.
     with engine.begin() as connection:
         connection.execute(text("DROP TABLE claims"))
 
     command.upgrade(config, "head")
+
+    # Then the complete schema is created.
     assert set(inspect(engine).get_table_names()) == {
         "alembic_version",
         "batches",

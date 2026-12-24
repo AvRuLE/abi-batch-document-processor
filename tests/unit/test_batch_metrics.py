@@ -139,18 +139,23 @@ async def scrape(client: AsyncClient) -> Snapshot:
     ],
     ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
 )
-async def test_batch_outcomes_and_telemetry_redaction(
+async def test_batch_metrics_record_outcomes_without_exposing_private_data(
     api: MetricsApi,
     caplog: pytest.LogCaptureFixture,
     result: BatchReceipt | Exception,
     status: int,
     outcome: str,
 ) -> None:
+    # Given ingestion returns a receipt or fails.
     client, ingest, exporter = api
     ingest.side_effect = [result]
+
+    # When the client submits the batch.
     response = await client.post(
         f"{BATCHES_PATH}?private-query=value", json=BODY, headers=HEADERS
     )
+
+    # Then the response and redacted telemetry reflect the ingestion outcome.
     assert response.status_code == status
     outcomes, measurements, metrics = await scrape(client)
 
@@ -202,7 +207,7 @@ def assert_redacted_telemetry(
         ),
     ],
 )
-async def test_rejected_request_metrics(
+async def test_rejected_submissions_count_outcomes_without_measuring_batch_size(
     api: MetricsApi,
     body: bytes,
     headers: dict[str, str],
@@ -210,11 +215,15 @@ async def test_rejected_request_metrics(
     outcome: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # Given a body or headers that the API rejects before ingestion.
+    # When the client submits the request.
     response = await api.client.post(
         BATCHES_PATH,
         content=body,
         headers={**HEADERS, "Content-Type": "application/json", **headers},
     )
+
+    # Then only the rejection outcome is counted and telemetry is redacted.
     assert response.status_code == status
     api.ingest.assert_not_awaited()
     snapshot = await scrape(api.client)
@@ -223,9 +232,10 @@ async def test_rejected_request_metrics(
     assert_redacted_telemetry(api.exporter, caplog, snapshot.text)
 
 
-async def test_committed_outcome_survives_response_failure(
+async def test_committed_batch_is_counted_even_if_receipt_construction_fails(
     api: MetricsApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Given ingestion commits but receipt construction fails.
     client, ingest, _ = api
     ingest.return_value = receipt()
 
@@ -233,7 +243,11 @@ async def test_committed_outcome_survives_response_failure(
         raise RuntimeError("response construction failed")
 
     monkeypatch.setattr(batches.BatchReceiptResponse, "model_validate", fail_response)
+
+    # When the client submits the batch.
     response = await client.post(BATCHES_PATH, json=BODY, headers=HEADERS)
+
+    # Then the response fails and metrics still count the committed claims.
     assert response.status_code == 500
     outcomes, measurements, _ = await scrape(client)
     assert outcomes["created"] == 1
@@ -241,15 +255,21 @@ async def test_committed_outcome_survives_response_failure(
     assert measurements["claims_ingested_total"] == 2
 
 
-async def test_redirect_and_cancelled_submission(api: MetricsApi) -> None:
+async def test_only_the_cancelled_submission_counts_after_a_redirect_and_get(
+    api: MetricsApi,
+) -> None:
+    # Given ingestion will be cancelled if invoked.
     client, ingest, _ = api
     ingest.side_effect = asyncio.CancelledError
+
+    # When the client follows the redirected endpoint and attempts a submission.
     redirect = await client.post(f"{BATCHES_PATH}/", json=BODY, headers=HEADERS)
     assert redirect.status_code == 307
     assert (await client.get(BATCHES_PATH)).status_code == 405
     with pytest.raises(asyncio.CancelledError):
         await client.post(redirect.headers["location"], json=BODY, headers=HEADERS)
 
+    # Then only the cancelled submission contributes to batch metrics.
     outcomes, measurements, _ = await scrape(client)
     assert sum(outcomes.values()) == outcomes["cancelled"] == 1
     assert measurements == {

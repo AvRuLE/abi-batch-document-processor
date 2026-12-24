@@ -20,16 +20,22 @@ def claim(number: int) -> dict[str, object]:
     }
 
 
-async def test_batch_commit_replay_rollback_and_metrics(migrated_app: FastAPI) -> None:
+async def test_batch_submissions_report_outcomes_without_double_counting_claims(
+    migrated_app: FastAPI,
+) -> None:
+    # Given an empty database and a batch at the claim limit.
     original = [claim(number) for number in range(100)]
     key = {"Idempotency-Key": str(uuid4())}
     failed_key = {"Idempotency-Key": str(uuid4())}
     async with AsyncClient(
         transport=ASGITransport(app=migrated_app), base_url="http://test"
     ) as client:
+        # When the batch is submitted.
         created = await client.post(
             BATCHES_PATH, json={"claims": original}, headers=key
         )
+
+        # Then it is stored and counted in the metrics.
         assert created.status_code == 201
         receipt = created.json()
         assert receipt["claim_count"] == 100
@@ -41,28 +47,38 @@ async def test_batch_commit_replay_rollback_and_metrics(migrated_app: FastAPI) -
         assert "claims_ingested_total 100.0\n" in committed.text
         assert "batch_claim_count_count 1.0\n" in committed.text
 
+        # When the same claims are resubmitted in reverse order.
         replay = await client.post(
             BATCHES_PATH, json={"claims": original[::-1]}, headers=key
         )
+
+        # Then the original receipt is replayed.
         assert replay.status_code == 200
         assert replay.json() == {**receipt, "replayed": True}
 
+        # When a new batch includes a stored claim.
         fresh_claim = claim(100)
         duplicate = await client.post(
             BATCHES_PATH,
             json={"claims": [fresh_claim, original[0]]},
             headers=failed_key,
         )
+
+        # Then the stored claim is identified as a duplicate.
         assert duplicate.status_code == 409
         failure = duplicate.json()
         assert failure["code"] == "DUPLICATE_CLAIMS"
         assert [issue["claim_index"] for issue in failure["errors"]] == [1]
+        # When a different payload is submitted under the original key.
         key_conflict = await client.post(
             BATCHES_PATH, json={"claims": [fresh_claim]}, headers=key
         )
+
+        # Then the key conflict is reported.
         assert key_conflict.status_code == 409
         assert key_conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
 
+        # Then only the original batch's claims remain, with one metric per outcome.
         rolled_back = await client.get(
             CLAIMS_PATH, params={"external_claim_id": fresh_claim["external_claim_id"]}
         )
@@ -96,10 +112,12 @@ async def test_batch_commit_replay_rollback_and_metrics(migrated_app: FastAPI) -
         assert "batch_claim_count_count 4.0\n" in metrics.text
         assert "batch_claim_count_sum 203.0\n" in metrics.text
 
-        # A rolled-back submission also releases its idempotency key.
+        # When the corrected claim is submitted under the rolled-back key.
         recovered = await client.post(
             BATCHES_PATH, json={"claims": [fresh_claim]}, headers=failed_key
         )
+
+        # Then the claim is stored and counted as a new submission.
         assert recovered.status_code == 201
         metrics = await client.get("/metrics")
         assert 'batch_submissions_total{outcome="created"} 2.0\n' in metrics.text
