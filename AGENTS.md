@@ -10,6 +10,7 @@
 ## Conventions
 
 - Test distinct behaviors and boundaries. Parameterize similar cases. Avoid redundant tests.
+- Name tests for the behavior they verify. Use Given–When–Then for setup, action, and outcome.
 - Define schemas in SQLAlchemy. Autogenerate, review, and commit self-contained Alembic migrations.
 - Type Python functions and check types before committing.
 - Prefer named results over complex tuples.
