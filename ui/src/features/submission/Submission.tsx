@@ -13,6 +13,20 @@ import {
 import { ManualEditor } from "./ManualEditor";
 import "./submission.css";
 
+const sampleBatchJson = JSON.stringify({
+  claims: [{
+    provider_code: "AXA",
+    external_claim_id: "CLM-001",
+    policy_number: "POL-001",
+    claimant_name: "Alex Smith",
+    claim_type: "MOTOR",
+    currency: "GBP",
+    claimed_amount_minor_units: 12500,
+    received_at: "2025-01-15T12:30:00Z",
+    document_text: "Vehicle damage reported after a collision.",
+  }],
+} satisfies BatchSubmission, null, 2);
+
 export type SubmissionProps = {
   onViewExisting: (providerCode: string, externalClaimId: string) => void;
   onViewBatch: (batchId: string) => void;
@@ -240,11 +254,11 @@ export function Submission({ onViewExisting, onViewBatch, onSubmitted }: Submiss
                 Batch JSON
                 <textarea
                   className="submission-json"
-                  rows={12}
+                  rows={15}
                   spellCheck={false}
                   autoCapitalize="off"
                   value={json}
-                  placeholder={'{ "claims": [ … ] }'}
+                  placeholder={sampleBatchJson}
                   onChange={(event) => {
                     uploadVersion.current += 1;
                     setJson(event.target.value);

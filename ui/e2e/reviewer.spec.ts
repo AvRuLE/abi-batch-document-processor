@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Response } from "@playwright/test";
-import type { BatchReceipt, ClaimInput } from "../src/api";
+import { batchSubmissionSchema, type BatchReceipt, type ClaimInput } from "../src/api/contracts";
 
 test.use({ timezoneId: "UTC" });
 
@@ -47,13 +47,21 @@ async function pastePreview(page: Page, body: string) {
 }
 
 test("a reviewer can submit a JSON file and inspect the accepted batch", async ({ page }) => {
-  // Given a two-claim JSON file and the import form
+  // Given a two-claim JSON file
   const zurich = syntheticClaim("upload-zurich", "ZURICH");
   const axa = syntheticClaim("upload-axa");
   const body = JSON.stringify({ claims: [zurich, axa] }, null, 2);
 
+  // When the reviewer opens JSON import
   await page.goto("/");
   await openJsonImport(page);
+
+  // Then the empty editor shows a valid example batch as a placeholder
+  const editor = page.getByLabel("Batch JSON");
+  await expect(editor).toHaveValue("");
+  const placeholder = await editor.getAttribute("placeholder");
+  const example = batchSubmissionSchema.parse(JSON.parse(placeholder ?? ""));
+  expect(example.claims).toHaveLength(1);
 
   // When the reviewer loads the file
   await page.getByLabel("Upload JSON file").setInputFiles({
@@ -64,7 +72,7 @@ test("a reviewer can submit a JSON file and inspect the accepted batch", async (
 
   // Then the form shows the original JSON
   await expect(page.getByRole("status")).toContainText("Loaded synthetic-claims.json.");
-  await expect(page.getByLabel("Batch JSON")).toHaveValue(body);
+  await expect(editor).toHaveValue(body);
 
   // When the reviewer previews the file
   await previewBatch(page);
