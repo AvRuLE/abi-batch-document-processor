@@ -96,7 +96,7 @@ make dev
 
 ### Time spent
 
-- About 2 hours 40 minutes elapsed from exploration to final verification, excluding the existing scaffold and a usage-limit pause. Implementation began around 12:07 UTC on December 23, 2026.
+- About 5 hours across sessions (Had my codex plus plan limit exhausted midway).
 
 ### Extending this with AI
 
