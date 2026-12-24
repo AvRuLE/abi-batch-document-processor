@@ -23,9 +23,14 @@ Stop the foreground launcher with Ctrl+C and run `make stop` to remove the Compo
 
 ## Deploying telemetry
 
-- Keep Uvicorn's access log disabled with `--no-access-log` so the structured completion log is the request record. It records method, route template, status, duration, request ID, and trace and span IDs when available. API liveness and readiness probes count as request traffic under their route templates. Filter their routes out of traffic queries when needed. The `/metrics` endpoint is excluded from request telemetry. A cancellation before response headers uses synthetic status `499` in telemetry so it stays out of the HTTP 5xx rate. After headers, telemetry keeps the sent status and records the cancellation in `error_type`. The completion log omits request bodies, query strings, and credentials. Apply your production log handling to Uvicorn error diagnostics and tracebacks as well.
-- Metrics default to enabled in `local` and `test`, and disabled in `staging` and `production`. Set `METRICS_ENABLED=true` to enable `/metrics` for deployment scrapes. Keep it off public ingress and allow only the private scrape path. Run one API process per container and discover and scrape each container separately. Aggregate across replicas in PromQL.
-- Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to a full OTLP/HTTP traces URL, including `/v1/traces` for a standard receiver. Use a private HTTPS endpoint or a trusted in-network collector. Leaving the endpoint unset disables network trace export. Set `OTEL_SERVICE_NAME` to identify the service and `OTEL_TRACES_SAMPLER_ARG` to the desired root sampling ratio between 0 and 1. The default ratio is 1. Parent-based sampling preserves upstream decisions when propagating W3C trace context.
+- Disable Uvicorn access logs with `--no-access-log`. Structured completion logs include method, route template, status, duration, request ID, and available trace and span IDs.
+- Filter health probes out of traffic queries as needed. Request telemetry excludes `/metrics`.
+- Cancellation before response headers records synthetic status 499. After headers, telemetry keeps the sent status and records the cancellation in `error_type`.
+- Logs omit bodies, query strings, and credentials. Apply production log handling to Uvicorn errors and tracebacks too.
+- Metrics default to enabled in local and test. In staging and production, set `METRICS_ENABLED=true` to enable private scrapes.
+- Run one API process per container. Scrape each container and aggregate across replicas in PromQL.
+- Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full `/v1/traces` URL of a private HTTPS endpoint or trusted in-network collector. Leave it unset to disable network export.
+- Set `OTEL_SERVICE_NAME` and `OTEL_TRACES_SAMPLER_ARG` as needed. The sampling ratio defaults to 1. Parent-based sampling preserves upstream decisions.
 
 ## Batch ingestion metrics
 
