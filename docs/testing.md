@@ -4,9 +4,9 @@ Run these commands from the repository root.
 
 ## Unit test hooks
 
-Run `npm ci --prefix ui` and `make install-hooks` once per clone. The Git pre-commit hook runs strict mypy on `src/`, the UI TypeScript check, then `make test-unit`. Any failure blocks the commit. That command runs Pytest unit tests and Vitest without Docker.
-
-In a trusted Codex project, use `/hooks` to review and trust the project’s `Stop` hook. It runs the same unit tests when Codex hands control back. A failure prompts one follow-up attempt. If the tests still fail, the hook reports the failure and allows handoff.
+- Run `npm ci --prefix ui` and `make install-hooks` once per clone.
+- The pre-commit hook gates commits on mypy, TypeScript, and `make test-unit`.
+- In a trusted Codex project, use `/hooks` to review the Stop hook. It runs unit tests and prompts for one follow-up attempt on failure.
 
 ## GitHub CI
 
@@ -50,6 +50,8 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright defaults to `http://127.0.0.1:5173`. Set `PLAYWRIGHT_BASE_URL` to test a different running frontend backed by a test database. The suite checks system health, JSON upload and preview, validation feedback, duplicate inspection with draft preservation, manual entry, combined history filters, and original batch and document inspection. The retry test lets the API commit a batch, drops the receipt in the browser, and verifies that retrying with the same key returns the original receipt.
-
-Reviewer tests generate unique synthetic identifiers and leave successful submissions in the test database. Press Ctrl+C in the terminal running `make dev`, then run `make stop` from the repository root.
+- Playwright defaults to `http://127.0.0.1:5173`. Set `PLAYWRIGHT_BASE_URL` to use another frontend backed by a test database.
+- Tests cover health, file upload, manual entry, validation, duplicate handling, and claim inspection.
+- The retry test drops a committed receipt and verifies that the same key returns the original receipt.
+- Tests create synthetic claims and leave successful submissions in the test database.
+- Stop the servers with Ctrl+C, then run `make stop` from the repository root.

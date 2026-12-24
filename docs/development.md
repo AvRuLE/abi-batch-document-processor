@@ -42,11 +42,14 @@ For separate frontend and API origins, set `CORS_ORIGINS` to a JSON list of exac
 
 ## Database migrations
 
-Start with a local database at the latest revision (`make migrate`). Edit [the SQLAlchemy schema](../src/abi_batch_document_processor/data/schema.py), then run `make migration message="Describe the schema change"`. Alembic compares the configured database with the edited metadata and writes a draft under `migrations/versions/`.
+1. Run `make migrate` to bring the database to the latest revision.
+2. Edit the [SQLAlchemy schema](../src/abi_batch_document_processor/data/schema.py).
+3. Run `make migration message="Describe the schema change"` to generate a draft.
+4. Review upgrade and downgrade, including renames and backfills. Keep revisions independent of live models.
+5. Run `make migrate` and `make migration-check`. Commit the schema and revision together.
 
-Review both migration directions, especially renames, destructive operations, and any required data backfills. Keep revisions independent of live application models. Run `make migrate` followed by `make migration-check` to verify that Alembic detects no remaining differences. Commit the schema and revision together.
-
-The local launcher applies `alembic upgrade head` after the Compose database is healthy and stops if migration fails. For an external database, run `make migrate` with the matching environment before starting the API. Deployments should run one migration step before rolling out API workers. If a migration fails, resolve the error and rerun `make migrate` before startup.
+- The local launcher applies migrations after PostgreSQL becomes healthy. It stops on migration failure.
+- Run `make migrate` once before rolling out API workers. Resolve any migration failure before startup.
 
 ## Application layout
 
@@ -56,9 +59,11 @@ Backend code lives in `src/abi_batch_document_processor/`, with package boundari
 
 ## Database access
 
-The backend uses async SQLAlchemy Core with Psycopg 3. Existing `postgresql://` URLs work, and `postgresql+psycopg://` selects the same driver explicitly. Each server process owns one pool with a hard limit of `DATABASE_POOL_SIZE` connections (default 4). When the pool fills, application checkouts wait up to `DATABASE_POOL_TIMEOUT` seconds (default 5). Budget connections across all server processes and replicas. The health probe has its own one-second deadline.
-
-For writes, the service owns the transaction and passes the same connection to each database operation. The block commits on success and rolls back if an exception escapes. Ingestion raises a claim conflict inside the transaction, and the API maps the exception after rollback. Keep file or network work outside the transaction. [Ingestion service](../src/abi_batch_document_processor/services/ingestion.py)
+- Use async SQLAlchemy Core with Psycopg 3. Both `postgresql://` and `postgresql+psycopg://` work.
+- Budget connections across all workers and replicas. Each process has a pool of `DATABASE_POOL_SIZE` connections (default 4).
+- Pool checkouts wait up to `DATABASE_POOL_TIMEOUT` seconds (default 5). Readiness has a one-second deadline.
+- Pass one connection to all writes. Let conflicts escape the transaction so it rolls back before the API maps the error.
+- Keep file and network work outside the transaction. [Ingestion service](../src/abi_batch_document_processor/services/ingestion.py)
 
 ## Submit with curl
 

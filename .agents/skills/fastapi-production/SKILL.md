@@ -5,15 +5,17 @@ description: Develop and review production FastAPI backend changes in ABI Batch 
 
 # Production FastAPI
 
-Use this skill when implementing or reviewing backend behavior or preparing a deployment. Check the project's locked versions before using framework features from upstream docs. Apply the guidance relevant to the change.
-
 ## Project conventions
 
-- Keep typed request and response models, routing, and HTTP error mapping in `api/`. Put business rules and transaction boundaries in `services/`, and SQLAlchemy Core queries in `data/`. Use `middleware/` for request-wide concerns and FastAPI dependencies for identity and route-level policy. Enforce ownership and tenant boundaries where the data is accessed.
-- Use `create_app(settings)` and the FastAPI lifespan for process-owned resources. Reuse the async SQLAlchemy engine with Psycopg 3. Pass the same connection through every repository call in an atomic write and finish the transaction before returning HTTP success.
-- Keep PostgreSQL username/password authentication in local Compose and supply an explicit `DATABASE_URL` in test, staging, and production. Keep deployment credentials and browser build configuration separate. See the [development guide](../../../docs/development.md).
-- Preserve the `/api/v1` contract and document endpoints, models, and errors in OpenAPI. Keep process liveness independent of PostgreSQL and use a bounded database readiness probe.
-- Verify with the repository's [testing guide](../../../docs/testing.md). Exercise the affected failure modes as well as success. For deployment reviews, distinguish verified behavior from assumptions that need staging or production evidence.
+- Check locked framework versions before using new APIs.
+- Keep HTTP models and errors in `api/`, transactions in `services/`, and SQL in `data/`.
+- Use middleware for shared policies and dependencies for route-level access rules. Enforce ownership and tenant boundaries in data access.
+- Create process resources in the FastAPI lifespan. Reuse the async SQLAlchemy engine with Psycopg 3.
+- Use one connection per atomic write. Commit before returning HTTP success.
+- Preserve the `/api/v1` contract and document models and errors in OpenAPI.
+- Keep liveness independent of PostgreSQL. Bound the readiness probe.
+- Verify success and failure paths. See the [testing guide](../../../docs/testing.md).
+- Keep deployment credentials separate from frontend build settings. See the [development guide](../../../docs/development.md).
 
 ## References
 
